@@ -1,7 +1,7 @@
 // TrendView — 「中、長期對話」分頁。
 //
 // 由上到下：頂部摘要（範圍、目前綜合分數、狀態詞、一句白話趨勢）→「?」使用說明 →
-// 中期 K 線圖 → 長期長條圖 → 圖下說明。不顯示六大情緒的數字、圖例和圖。
+// 中、長期折線圖（同一張圖兩條線）→ 圖下說明。不顯示六大情緒的數字、圖例和圖。
 //
 // 獨立包：只用傳入的 history（唯讀，只取 analyzedAt 與 score），不引用單一對話的檔案；
 // 樣式在 emotion-trend.css（.et-*），文字在 emotionTrendCopy.js，參數在 constants.js。
@@ -10,29 +10,29 @@ import React from "react";
 import TrendCharts from "./TrendCharts.jsx";
 import Guide, { guideSeen } from "./Guide.jsx";
 import useNow from "./useNow.js";
-import { buildTimeline, buildSummary, hhmm, CELL_MS } from "./calc.js";
-import { WINDOW_CELLS } from "./constants.js";
+import { buildSeries, buildSummary, hhmm } from "./calc.js";
+import { VIEW_MINUTES } from "./constants.js";
 import { COPY, rangeText } from "./emotionTrendCopy.js";
-import { buildFixture, fixtureFromUrl } from "./fixtures.js";
-
-// 計時起點：進入頁面（載入本包）的時間；重新整理後由最早一則訊息補回
-const ENTERED_AT = Date.now();
+import { useTrendData } from "./fixtures.js";
 
 export default function TrendView({ history, active }) {
   const now = useNow();
-  const demo = React.useMemo(() => fixtureFromUrl(), []);
-  const data = React.useMemo(
-    () => (demo ? buildFixture(demo, Date.now()) : history),
-    // 假資料只在載入時產生一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [demo, demo ? null : history]
-  );
+  // 有 ?trendDemo= 時改用測試資料（只在開發模式）；live 會持續加入假訊息
+  const { demo, data } = useTrendData(history);
 
-  const timeline = React.useMemo(() => buildTimeline(data, ENTERED_AT, now), [data, now]);
-  const summary = buildSummary(timeline, now);
+  // 「現在」：useNow 每 TICK_MS 才更新一次，剛收到的訊息可能比它新；
+  // 這時以最新訊息的時間為準，讓新訊息立刻算進 sliding window
+  const t = React.useMemo(() => {
+    let latest = 0;
+    data.forEach((h) => { if (h && h.analyzedAt > latest) latest = h.analyzedAt; });
+    return Math.max(now, latest);
+  }, [data, now]);
 
-  const windowEnd = timeline.liveCell + CELL_MS;
-  const windowStart = windowEnd - WINDOW_CELLS * CELL_MS;
+  const series = React.useMemo(() => buildSeries(data, t), [data, t]);
+  const summary = buildSummary(series, t);
+
+  const windowEnd = t;
+  const windowStart = t - VIEW_MINUTES * 60 * 1000;
 
   // 第一次進入分頁時自動開導覽
   const [guideOpen, setGuideOpen] = React.useState(false);
@@ -54,10 +54,11 @@ export default function TrendView({ history, active }) {
           <div className={`et-status is-${summary.status}`}>{COPY.status[summary.status]}</div>
         )}
         <div className="et-trend-text">{summary.current == null ? COPY.empty : COPY.trend[summary.trend]}</div>
-        {demo && <div className="et-demo-tag">測試資料：{demo}</div>}
+        {summary.stale && <div className="et-stale-note">{COPY.staleNote}</div>}
+        {demo && <div className="et-demo-tag">測試資料：{demo}{demo === "live" ? `（每10秒自動加一則，共${data.length}則）` : ""}</div>}
       </div>
 
-      <TrendCharts timeline={timeline} active={active} />
+      <TrendCharts series={series} />
 
       {guideOpen && <Guide onClose={() => setGuideOpen(false)} />}
     </div>

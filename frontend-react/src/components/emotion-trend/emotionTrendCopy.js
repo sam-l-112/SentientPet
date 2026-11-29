@@ -1,22 +1,25 @@
 // emotionTrendCopy.js — 中、長期對話分頁的所有文字。
-// 原則：用股票 K 線比喻，但文字用白話；不出現「漲跌」「均線」「成交量」等股市術語。
+// 原則：文字用白話；不出現「漲跌」「均線」「成交量」等股市術語。
 // 中文和英文、數字之間不加空格。
 
 export const COPY = {
-  candleTitle: "情緒走勢（每5分鐘一格）",
-  barTitle: "情緒起伏（每10分鐘一根）",
-  candleCaption: "方框頂是這5分鐘最高分、底是最低分，中間橫線是平均",
-  barCaption: "紅色代表起伏較大，灰色代表比較平穩",
+  chartTitle: "情緒走勢",
+  legend: {
+    short: "短期（最近3分鐘）",
+    mid: "中期（最近10分鐘）",
+    long: "長期（最近30分鐘）",
+  },
+  chartCaption: "每分鐘算一次平均：紫線最近3分鐘、藍線最近10分鐘、灰線最近30分鐘",
   empty: "先聊幾句，這裡就會出現你的心情變化",
-  backToNow: "回到現在",
   helpLabel: "使用說明",
-  scoreLabel: "目前綜合分數",
-  live: "進行中",
+  scoreLabel: "目前綜合分數（最近3分鐘平均）",
+  staleNote: "最近3分鐘沒有訊息，延續之前的分數",
+  live: "現在",
 
   guide: [
-    "這張圖像股票的K線，但畫的是你的心情。橫軸是時間，每一格5分鐘；縱軸是情緒綜合分數，越高越正面。",
-    "每個方框是這5分鐘的心情範圍：方框頂是最高分，方框底是最低分，中間的橫線是平均。這5分鐘沒聊天就會留空。",
-    "下面的長條是每10分鐘的起伏：紅色代表這段時間心情起伏較大，灰色代表比較平穩。把滑鼠移上去可以看詳細說明。",
+    "這張圖畫的是你的心情隨時間的變化。橫軸是最近30分鐘，縱軸是情緒綜合分數，越高越正面。",
+    "三條線都是平均分數：紫線看最近3分鐘，反應最快；藍線看最近10分鐘；灰線看最近30分鐘，最平穩。一段時間沒聊天，線會延續之前的分數。",
+    "三條線靠得近，代表心情穩定；紫線明顯離開其他兩條，代表剛剛心情有變化。把滑鼠移到線上可以看每分鐘的數字。",
   ],
   guideNext: "下一步",
   guideDone: "我知道了",
@@ -39,23 +42,14 @@ export const COPY = {
   },
 };
 
-// 時間範圍，例如「14:05–14:10」
+// 時間範圍，例如「14:05–15:05」
 export const rangeText = (a, b) => `${a}–${b}`;
 
-// K 線提示框
-export const candleTip = ({ range, high, low, avg, count, live }) =>
-  `${range}${live ? `（${COPY.live}）` : ""} · 最高${high} · 最低${low} · 平均${avg} · 共${count}則`;
+const NAMES = { short: "最近3分鐘", mid: "最近10分鐘", long: "最近30分鐘" };
+const part = (key, v) => (v.avg == null ? `${NAMES[key]}沒有資料`
+  : v.held ? `${NAMES[key]}${v.avg}（沒有新訊息，延續）`
+  : `${NAMES[key]}平均${v.avg}（${v.count}則）`);
 
-// K 線空白格提示
-export const candleEmptyTip = ({ range, live }) =>
-  `${range}${live ? `（${COPY.live}）` : ""} · 這5分鐘沒有訊息`;
-
-// 長條提示框（含變化量定義）
-export const barTip = ({ range, change, high, low, count, large }) =>
-  `${range} 起伏${change}分（最高${high}減最低${low}）。起伏幅度是這10分鐘內最高分減最低分，數字越大代表心情起伏越大。目前判斷：${large ? "起伏較大" : "比較平穩"}。共${count}則`;
-
-// 長條資料不足
-export const barFewTip = ({ range }) => `${range} 這段只有1則訊息，還看不出起伏`;
-
-// 長條沒有訊息
-export const barEmptyTip = ({ range }) => `${range} 這10分鐘沒有訊息`;
+// 曲線提示框，例如「14:32 · 最近3分鐘平均52（2則） · 最近10分鐘平均48（6則） · 最近30分鐘平均50（15則）」
+export const lineTip = ({ time, live, sample }) =>
+  `${time}${live ? `（${COPY.live}）` : ""} · ${["short", "mid", "long"].map((k) => part(k, sample[k])).join(" · ")}`;

@@ -2,43 +2,37 @@
 //
 // 只用每筆情緒紀錄的「時間（analyzedAt）」和「綜合分數（score）」。
 //
-// buildTimeline(history, startedAt, now) → { cells, bars, points, firstCell, liveCell }
-//   cells：K 線每一格（對齊時鐘的 CELL_MINUTES 分鐘），沒有訊息的格子 count = 0（空白格）
-//   bars ：長條圖每一根（BAR_MINUTES 分鐘，對齊 cells），change = calcChange(該時段分數)
-// calcChange(scores)：起伏（變化量）的定義；之後想換成 RMSSD 等，只要改這個函式。
+// ── 增量式 sliding window ─────────────────────────────────────
+// 1. 把訊息依時間放進「每分鐘一個桶子」：桶子 m 收 (m − 1 分鐘, m] 內的訊息，
+//    記下這一分鐘的分數總和 sum 與則數 count。「現在」那一分鐘（還沒滿 1 分鐘）也是一個桶子。
+// 2. 每條線維護一個 running 總和與則數，從左往右一分鐘一分鐘滑：
+//      進到下一分鐘 → 加入最右邊新進來的桶子，去掉最左邊滑出視窗的桶子
+//      平均 = running 總和 ÷ running 則數
+//    每移動一步只做一次加法和一次減法，不必每次重新加總整個視窗。
+// 3. 視窗內沒有訊息時，延續這條線上一個值（held = true），線不斷開；
+//    第一則訊息之前沒有值。
+//
+// buildSeries(history, now) → { samples, points, start, now }
+//   samples：圖上最近 VIEW_MINUTES 分鐘、每分鐘一個點，最後一點是「現在」；
+//   每點有 short / mid / long：{ avg, count, held }。
 
 import {
-  CELL_MINUTES, BAR_MINUTES, WINDOW_CELLS, SCORE_MIN, SCORE_MAX,
-  STATUS_CUTS, TREND_SAME_RANGE, LARGE_CHANGE_THRESHOLD,
+  SHORT_WINDOW_MINUTES, MID_WINDOW_MINUTES, LONG_WINDOW_MINUTES, SAMPLE_MINUTES, VIEW_MINUTES,
+  SCORE_MIN, SCORE_MAX, STATUS_CUTS, TREND_SAME_RANGE, TREND_COMPARE_MINUTES,
 } from "./constants.js";
 
 const MIN = 60 * 1000;
-export const CELL_MS = CELL_MINUTES * MIN;
-export const BAR_MS = BAR_MINUTES * MIN;
-export const CELLS_PER_BAR = BAR_MINUTES / CELL_MINUTES;
-const TREND_FALLBACK_MS = 30 * MIN;
+export const SAMPLE_MS = SAMPLE_MINUTES * MIN;
+export const VIEW_MS = VIEW_MINUTES * MIN;
 
-// 對齊時鐘（各時區偏移都是 15 分鐘的倍數，所以以 epoch 取整等同對齊本地時鐘）
+export const LINES = [
+  { key: "short", minutes: SHORT_WINDOW_MINUTES },
+  { key: "mid", minutes: MID_WINDOW_MINUTES },
+  { key: "long", minutes: LONG_WINDOW_MINUTES },
+];
+
 export const floorTo = (ms, size) => Math.floor(ms / size) * size;
-
-const round = (v) => Math.round(v);
-const mean = (xs) => xs.reduce((s, x) => s + x, 0) / xs.length;
-
-// 起伏（變化量）：這段時間內最高分減最低分；少於 2 則時無法判斷，回傳 null
-export function calcChange(scores) {
-  if (scores.length < 2) return null;
-  return Math.max(...scores) - Math.min(...scores);
-}
-
-function stats(scores) {
-  if (!scores.length) return { count: 0 };
-  return {
-    count: scores.length,
-    high: Math.max(...scores),
-    low: Math.min(...scores),
-    avg: round(mean(scores)),
-  };
-}
+const ceilTo = (ms, size) => Math.ceil(ms / size) * size;
 
 export function toPoints(history) {
   return history
@@ -47,46 +41,63 @@ export function toPoints(history) {
     .sort((a, b) => a.t - b.t);
 }
 
-export function buildTimeline(history, startedAt, now) {
+// 一條線的增量式 sliding window：push(桶子) 時自動去掉滑出視窗的最左邊桶子
+export function createSlidingWindow(size) {
+  const queue = [];        // 視窗內的桶子（最多 size 個）
+  let sum = 0, count = 0;  // running 總和與則數
+  return {
+    push(bucket) {
+      queue.push(bucket);
+      sum += bucket.sum; count += bucket.count;          // 加入最右邊
+      if (queue.length > size) {
+        const out = queue.shift();
+        sum -= out.sum; count -= out.count;              // 去掉最左邊
+      }
+      return { count, avg: count ? Math.round(sum / count) : null };
+    },
+  };
+}
+
+export function buildSeries(history, now) {
   const points = toPoints(history);
-  const liveCell = floorTo(now, CELL_MS);
-  let lastCell = liveCell;
-  if (points.length) lastCell = Math.max(lastCell, floorTo(points[points.length - 1].t, CELL_MS));
+  // 每個桶子以「結束時間」標示：桶子 t 收 (t − 1 分鐘, t]；「現在」所在那一分鐘的桶子標示為 now
+  const lastFull = floorTo(now, SAMPLE_MS);
+  const nowBucketEnd = now > lastFull ? now : lastFull;
+  const start = now - VIEW_MS;
+  const firstShown = floorTo(start, SAMPLE_MS);       // 比左邊緣早一點，讓線從邊緣接進來
+  const maxWindow = Math.max(...LINES.map((l) => l.minutes));
+  // 從圖的左邊緣再往前一個最長視窗開始滑，讓左邊緣的值是完整視窗算出來的；
+  // 若更早就有訊息，從第一則訊息開始滑，讓「延續的值」也是真正算出來的平均
+  let firstBucket = firstShown - (maxWindow - 1) * SAMPLE_MS;
+  if (points.length) firstBucket = Math.min(firstBucket, ceilTo(points[0].t, SAMPLE_MS));
 
-  // 起點：進入頁面時；重新整理後由最早一則訊息補回。至少補滿一個視窗（1 小時），
-  // 並對齊長條（10 分鐘）讓兩張圖的格子對齊。
-  let first = Math.min(startedAt, points.length ? points[0].t : startedAt);
-  first = Math.min(floorTo(first, CELL_MS), lastCell - (WINDOW_CELLS - 1) * CELL_MS);
-  const firstCell = floorTo(first, BAR_MS);
+  const windows = Object.fromEntries(LINES.map((l) => [l.key, createSlidingWindow(l.minutes / SAMPLE_MINUTES)]));
+  const lastVal = Object.fromEntries(LINES.map((l) => [l.key, null]));
 
-  const cells = [];
   let p = 0;
-  for (let t = firstCell; t <= lastCell; t += CELL_MS) {
-    const scores = [];
-    while (p < points.length && points[p].t < t + CELL_MS) {
-      if (points[p].t >= t) scores.push(points[p].score);
-      p++;
-    }
-    cells.push({ start: t, end: t + CELL_MS, live: t === liveCell, scores, ...stats(scores) });
-  }
 
-  const bars = [];
-  for (let i = 0; i < cells.length; i += CELLS_PER_BAR) {
-    const group = cells.slice(i, i + CELLS_PER_BAR);
-    const scores = group.flatMap((c) => c.scores);
-    const change = calcChange(scores);
-    bars.push({
-      start: group[0].start,
-      end: group[0].start + BAR_MS,
-      firstCellIdx: i,
-      live: group.some((c) => c.live),
-      ...stats(scores),
-      change,
-      large: change != null && change >= LARGE_CHANGE_THRESHOLD,
+  const samples = [];
+  const ends = [];
+  for (let t = firstBucket; t <= lastFull; t += SAMPLE_MS) ends.push({ t, live: false });
+  if (now > lastFull) ends.push({ t: nowBucketEnd, live: true });
+
+  ends.forEach(({ t, live }) => {
+    const bucket = { sum: 0, count: 0 };
+    while (p < points.length && points[p].t <= t) { bucket.sum += points[p].score; bucket.count++; p++; }
+    const sample = { t, live, hasMsg: bucket.count > 0 };
+    LINES.forEach(({ key }) => {
+      const w = windows[key].push(bucket);
+      if (w.avg != null) {
+        lastVal[key] = w.avg;
+        sample[key] = { avg: w.avg, count: w.count, held: false };
+      } else {
+        sample[key] = { avg: lastVal[key], count: 0, held: lastVal[key] != null };
+      }
     });
-  }
+    if (t >= firstShown) samples.push(sample);
+  });
 
-  return { cells, bars, points, firstCell, liveCell };
+  return { samples, points, start, now };
 }
 
 // 狀態詞（5 層）
@@ -99,43 +110,35 @@ export function statusOf(score) {
   return "veryHigh";
 }
 
-// 頂部摘要：目前綜合分數 = 進行中這一格的平均；這一格還沒有訊息時用最近一筆。
-// 趨勢：和前 10 分鐘（now-20 到 now-10 分鐘）的平均相比；那段沒有資料時，
-// 改和 10 分鐘以前、30 分鐘內最近的一筆相比。
-export function buildSummary({ cells, points }, now) {
-  if (!points.length) return { current: null, status: null, trend: "none" };
-  const live = cells.find((c) => c.live);
-  const current = live && live.count ? live.avg : points[points.length - 1].score;
+// 頂部摘要：目前綜合分數 = 短期線的最新值（最近 SHORT_WINDOW_MINUTES 分鐘平均）；
+// 最近這段沒有訊息時是延續的值（stale = true）。
+// 趨勢：短期線現在的值和 TREND_COMPARE_MINUTES 分鐘前的值相比。
+export function buildSummary({ samples, points }) {
+  if (!points.length || !samples.length) return { current: null, status: null, trend: "none", stale: false };
+  const last = samples[samples.length - 1];
+  const current = last.short.avg;
+  if (current == null) return { current: null, status: null, trend: "none", stale: false };
+  const stale = last.short.held;
 
-  let ref = points.filter((x) => x.t >= now - 2 * BAR_MS && x.t < now - BAR_MS).map((x) => x.score);
-  if (!ref.length) {
-    // 對話很稀疏時：改用 10 分鐘以前（30 分鐘內）最近的一筆
-    const older = points.filter((x) => x.t < now - BAR_MS && x.t >= now - TREND_FALLBACK_MS);
-    if (older.length) ref = [older[older.length - 1].score];
-  }
+  const target = last.t - TREND_COMPARE_MINUTES * MIN;
+  const before = samples.find((s) => !s.live && s.t >= target - SAMPLE_MS / 2);
   let trend = "none";
-  if (ref.length) {
-    const diff = current - mean(ref);
+  if (!stale && before && before.short.avg != null && !before.short.held && before.t <= target + SAMPLE_MS) {
+    const diff = current - before.short.avg;
     trend = Math.abs(diff) < TREND_SAME_RANGE ? "same" : diff > 0 ? "better" : "worse";
   }
-  return { current, status: statusOf(current), trend };
+  return { current, status: statusOf(current), trend, stale };
 }
 
-// K 線 Y 軸：預設 SCORE_MIN–SCORE_MAX，資料超出時往外延伸到 10 的倍數（負數完整畫出）
-export function scoreDomain(points) {
+// Y 軸：預設 SCORE_MIN–SCORE_MAX，資料超出時往外延伸到 10 的倍數（負數完整畫出）
+export function scoreDomain(values) {
   let lo = SCORE_MIN, hi = SCORE_MAX;
-  points.forEach(({ score }) => {
-    if (score < lo) lo = Math.floor(score / 10) * 10;
-    if (score > hi) hi = Math.ceil(score / 10) * 10;
+  values.forEach((v) => {
+    if (v < lo) lo = Math.floor(v / 10) * 10;
+    if (v > hi) hi = Math.ceil(v / 10) * 10;
   });
   const ticks = [...new Set([lo, 0, 50, 100, hi])].filter((v) => v >= lo && v <= hi).sort((a, b) => a - b);
   return { lo, hi, ticks };
-}
-
-// 長條圖 Y 軸：自動隨最大變化量調整，至少能看出門檻
-export function changeDomain(bars) {
-  const max = Math.max(LARGE_CHANGE_THRESHOLD * 1.5, ...bars.map((b) => b.change ?? 0));
-  return { hi: Math.ceil(max / 10) * 10 };
 }
 
 export const hhmm = (ms) => {

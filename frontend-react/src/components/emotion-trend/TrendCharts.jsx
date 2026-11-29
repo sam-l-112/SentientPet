@@ -1,131 +1,59 @@
-// TrendCharts — K 線圖 + 長條圖（上下對齊、同步左右拖曳）。
+// TrendCharts — 中、長期曲線圖的外框：圖例、Y 軸、提示框。
 //
-// - 一次顯示 WINDOW_CELLS 格（1 小時）；新格從右邊出現
-// - 可左右拖曳（滑鼠拖曳、觸控滑動、觸控板）看更早的資料；兩張圖同步移動
-// - 沒拖曳時自動跟著最新；拖離最新位置時顯示「回到現在」
-// - 滑鼠移上方框 / 長條顯示提示框；手機點擊顯示，點空白處關閉
+// - X 軸固定為最近 VIEW_MINUTES 分鐘：右端是「現在」，左端是 VIEW_MINUTES 分鐘前；
+//   時間往前走時整張圖跟著往左移，不能往回拖曳看更早的紀錄
+// - 滑鼠移到線上顯示該分鐘三條線的數值；手機點擊顯示，點空白處關閉
 
 import React from "react";
-import CandleChart, { CandleAxis, CANDLE_H } from "./CandleChart.jsx";
-import RangeBars, { BarsAxis } from "./RangeBars.jsx";
-import { CELLS_PER_BAR, scoreDomain, changeDomain, hhmm } from "./calc.js";
-import { WINDOW_CELLS } from "./constants.js";
-import {
-  COPY, rangeText, candleTip, candleEmptyTip, barTip, barFewTip, barEmptyTip,
-} from "./emotionTrendCopy.js";
+import LineChart, { ScoreAxis } from "./LineChart.jsx";
+import { SAMPLE_MS, VIEW_MS, LINES, scoreDomain, hhmm } from "./calc.js";
+import { COPY, lineTip } from "./emotionTrendCopy.js";
 
 const AXIS_W = 32;
 const TIP_HALF = 125; // 提示框寬度 250px 的一半
+const PAD_R = 6;      // 右邊留一點空間，讓「現在」的點不貼邊
 
-function tipText(tip, cells, bars) {
-  if (!tip) return null;
-  if (tip.kind === "candle") {
-    const c = cells[tip.idx];
-    if (!c) return null;
-    const range = rangeText(hhmm(c.start), hhmm(c.end));
-    return c.count ? candleTip({ range, ...c }) : candleEmptyTip({ range, live: c.live });
-  }
-  const b = bars[tip.idx];
-  if (!b) return null;
-  const range = rangeText(hhmm(b.start), hhmm(b.end));
-  if (!b.count) return barEmptyTip({ range });
-  if (b.change == null) return barFewTip({ range });
-  return barTip({ range, ...b });
-}
-
-function TrendCharts({ timeline, active }) {
-  const { cells: rawCells, bars, points } = timeline;
-  const cells = React.useMemo(() => rawCells.map((c) => ({ ...c, label: hhmm(c.start) })), [rawCells]);
+function TrendCharts({ series }) {
+  const { samples, points, now } = series;
 
   const boxRef = React.useRef(null);
-  const kRef = React.useRef(null);
-  const bRef = React.useRef(null);
-  const [width, setWidth] = React.useState(0);
-  const [following, setFollowing] = React.useState(true);
-  const followRef = React.useRef(true);
-  const [tip, setTip] = React.useState(null); // { kind, idx, center, pinned }
-  const [scrollLeft, setScrollLeft] = React.useState(0);
-  const syncing = React.useRef(false);
-  const drag = React.useRef(null);
+  const plotRef = React.useRef(null);
+  const [width, setWidth] = React.useState(0);       // 整個圖表框的寬度（提示框定位用）
+  const [plotWidth, setPlotWidth] = React.useState(0); // 畫圖區域（Y 軸右邊）的實際寬度
+  const [plotLeft, setPlotLeft] = React.useState(AXIS_W);
+  // 提示框以時間記錄（不用索引），圖每 15 秒重算時仍指向同一分鐘；live = 「現在」那一點
+  const [tip, setTip] = React.useState(null); // { t, live, pinned }
 
   // 量寬度（分頁隱藏時寬度為 0，顯示後 ResizeObserver 會再觸發）
   React.useEffect(() => {
     const node = boxRef.current;
     if (!node) return;
-    const ro = new ResizeObserver(() => setWidth(node.clientWidth));
+    const measure = () => {
+      setWidth(node.clientWidth);
+      const plot = plotRef.current;
+      if (plot) { setPlotWidth(plot.clientWidth); setPlotLeft(plot.offsetLeft); }
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(node);
-    setWidth(node.clientWidth);
+    measure();
     return () => ro.disconnect();
   }, []);
 
-  const plotW = Math.max(120, (width || 360) - AXIS_W);
-  const cellW = plotW / WINDOW_CELLS;
-  const labelEvery = cellW >= 44 ? 1 : CELLS_PER_BAR;
+  // 用畫圖區域本身的寬度（不含圖表框的內距），右端的「現在」才不會被裁掉
+  const plotW = Math.max(120, plotWidth || 320);
+  const pxPerMs = (plotW - PAD_R) / VIEW_MS;
+  const colW = SAMPLE_MS * pxPerMs;
+  // 右端（plotW − PAD_R）是現在
+  const xOf = React.useCallback((t) => plotW - PAD_R - (now - t) * pxPerMs, [plotW, now, pxPerMs]);
 
-  // 只畫畫面內的格子加左右各一個視窗的緩衝（對齊長條邊界），拖曳時再補畫
-  const visible = React.useMemo(() => {
-    const n = cells.length;
-    const first = Math.floor(scrollLeft / cellW) - WINDOW_CELLS;
-    const last = Math.ceil((scrollLeft + plotW) / cellW) + WINDOW_CELLS;
-    const from = Math.max(0, Math.floor(first / CELLS_PER_BAR) * CELLS_PER_BAR);
-    return [from, Math.min(n, Math.max(from, last))];
-  }, [scrollLeft, cellW, plotW, cells.length]);
-  const kDomain = React.useMemo(() => scoreDomain(points), [points]);
-  const bDomain = React.useMemo(() => changeDomain(bars), [bars]);
-
-  const scrollToEnd = React.useCallback((smooth) => {
-    [kRef.current, bRef.current].forEach((n) => {
-      if (n) n.scrollTo({ left: n.scrollWidth, behavior: smooth ? "smooth" : "auto" });
-    });
-    // 立刻更新可見範圍（不等 scroll 事件），避免最右邊先空白一下
-    if (!smooth && kRef.current) setScrollLeft(kRef.current.scrollLeft);
-  }, []);
-
-  // 跟著最新：格子增加、寬度改變或分頁重新顯示時，若沒在看舊資料就捲到最右
-  React.useLayoutEffect(() => {
-    if (followRef.current) scrollToEnd(false);
-  }, [cells.length, cellW, active, scrollToEnd]);
-
-  function onScroll(src, dst) {
-    const s = src.current, d = dst.current;
-    if (!s) return;
-    if (!syncing.current && d && d.scrollLeft !== s.scrollLeft) {
-      syncing.current = true;
-      d.scrollLeft = s.scrollLeft;
-      requestAnimationFrame(() => { syncing.current = false; });
-    }
-    const atEnd = s.scrollWidth - s.clientWidth - s.scrollLeft < 2;
-    followRef.current = atEnd;
-    setFollowing(atEnd);
-    setScrollLeft(s.scrollLeft);
-    if (tip && !tip.pinned) setTip(null);
-  }
-
-  // 滑鼠拖曳（觸控用原生捲動）
-  function onPointerDown(e) {
-    if (e.pointerType !== "mouse" || e.button !== 0) return;
-    drag.current = { x: e.clientX, left: kRef.current?.scrollLeft ?? 0, moved: false };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  }
-  function onPointerMove(e) {
-    const d = drag.current;
-    if (!d) return;
-    const dx = e.clientX - d.x;
-    if (Math.abs(dx) > 3) d.moved = true;
-    if (d.moved && kRef.current) kRef.current.scrollLeft = d.left - dx;
-  }
-  function onPointerUp() {
-    const moved = drag.current?.moved;
-    drag.current = null;
-    if (moved) { suppressClick.current = true; setTimeout(() => { suppressClick.current = false; }, 0); }
-  }
-  const suppressClick = React.useRef(false);
+  // Y 軸只依圖上看得到的值（最近 VIEW_MINUTES 分鐘的兩條線）決定，更早的紀錄不影響
+  const domain = React.useMemo(() => scoreDomain(samples.flatMap((s) =>
+    LINES.map(({ key }) => s[key].avg).filter((v) => v != null))), [samples]);
 
   function handleTip(next, pinned = false) {
-    if (drag.current?.moved || suppressClick.current) return;
     if (!next) { setTip((t) => (t && t.pinned ? t : null)); return; }
     if (pinned) {
-      setTip((t) => (t && t.pinned && t.kind === next.kind && t.idx === next.idx ? null : { ...next, pinned: true }));
+      setTip((t) => (t && t.pinned && t.t === next.t && t.live === next.live ? null : { ...next, pinned: true }));
     } else {
       setTip((t) => (t && t.pinned ? t : next));
     }
@@ -139,44 +67,40 @@ function TrendCharts({ timeline, active }) {
     return () => document.removeEventListener("pointerdown", close);
   }, [tip]);
 
-  const text = tipText(tip, cells, bars);
-  // 提示框以游標所在格為中心，左右各留 TIP_HALF 避免超出面板
+  const tipIdx = !tip ? -1
+    : tip.live ? samples.findIndex((s) => s.live)
+    : samples.findIndex((s) => !s.live && s.t === tip.t);
+  const tipSample = tipIdx >= 0 ? samples[tipIdx] : null;
+  const text = tipSample ? lineTip({ time: hhmm(tipSample.t), live: tipSample.live, sample: tipSample }) : null;
+  // 提示框以游標所在點為中心，左右各留 TIP_HALF 避免超出面板
   const boxW = width || 360;
   const half = Math.min(TIP_HALF, boxW / 2);
-  const tipLeft = tip ? Math.min(Math.max(AXIS_W + tip.center - scrollLeft, half), boxW - half) : 0;
-  const tipTop = tip ? (tip.kind === "candle" ? 26 : 26 + CANDLE_H + 60) : 0;
-  const pointerHandlers = { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp };
+  const tipLeft = tipSample ? Math.min(Math.max(plotLeft + xOf(tipSample.t), half), boxW - half) : 0;
+  // 和 series.start 一致：圖的左端
+  const start = now - VIEW_MS;
 
   return (
     <div className="et-charts" ref={boxRef} onClick={() => setTip(null)}>
-      <div className="et-chart-title">{COPY.candleTitle}</div>
-      <div className="et-chart-row">
-        <CandleAxis domain={kDomain} width={AXIS_W} />
-        <div className="et-scroll" ref={kRef} onScroll={() => onScroll(kRef, bRef)} {...pointerHandlers}>
-          <CandleChart cells={cells} visible={visible} cellW={cellW} domain={kDomain} labelEvery={labelEvery}
-            onTip={handleTip} empty={!points.length} emptyText={COPY.empty} />
+      <div className="et-chart-head">
+        <div className="et-chart-title">{COPY.chartTitle}</div>
+        <div className="et-legend">
+          {LINES.map(({ key }) => (
+            <span key={key} className="et-legend-item"><span className={`et-legend-swatch is-${key}`} />{COPY.legend[key]}</span>
+          ))}
         </div>
       </div>
-      <div className="et-caption">{COPY.candleCaption}</div>
-
-      <div className="et-chart-title">{COPY.barTitle}</div>
       <div className="et-chart-row">
-        <BarsAxis domain={bDomain} width={AXIS_W} />
-        <div className="et-scroll" ref={bRef} onScroll={() => onScroll(bRef, kRef)} {...pointerHandlers}>
-          <RangeBars bars={bars} visible={visible} cellCount={cells.length} cellW={cellW} domain={bDomain} onTip={handleTip} />
+        <ScoreAxis domain={domain} width={AXIS_W} />
+        <div className="et-plot" ref={plotRef}>
+          <LineChart samples={samples} start={start} width={plotW} xOf={xOf}
+            colW={colW} domain={domain} activeIdx={tipIdx >= 0 ? tipIdx : null} onTip={handleTip}
+            empty={!points.length} emptyText={COPY.empty} />
         </div>
       </div>
-      <div className="et-caption">{COPY.barCaption}</div>
-
-      {!following && (
-        <button className="et-now-btn" onClick={(e) => { e.stopPropagation(); followRef.current = true; setFollowing(true); scrollToEnd(true); }}>
-          {COPY.backToNow} →
-        </button>
-      )}
+      <div className="et-caption">{COPY.chartCaption}</div>
 
       {text && (
-        <div className={`et-tip${tip.kind === "bar" ? " is-bar" : ""}`} role="tooltip"
-          style={{ left: tipLeft, top: tipTop }}>
+        <div className="et-tip" role="tooltip" style={{ left: tipLeft, top: 46 }}>
           {text}
         </div>
       )}
@@ -184,5 +108,5 @@ function TrendCharts({ timeline, active }) {
   );
 }
 
-// timeline 沒變時不重畫（例如主題變色動畫期間）
+// series 沒變時不重畫（例如主題變色動畫期間）
 export default React.memo(TrendCharts);

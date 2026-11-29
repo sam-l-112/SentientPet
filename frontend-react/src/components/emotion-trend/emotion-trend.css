@@ -1,5 +1,4 @@
-/* 中、長期對話包專用樣式（.et-*）。只用專案既有的色票變數，不新增顏色。
-   方框與長條都是直角；面板卡片的圓角維持現狀。 */
+/* 中、長期對話包專用樣式（.et-*）。只用專案既有的色票變數，不新增顏色。 */
 
 .et-root { position: relative; display: flex; flex-direction: column; gap: 14px; }
 
@@ -26,6 +25,7 @@
 .et-status.is-mid { color: var(--cv-stage-neu); }
 .et-status.is-low, .et-status.is-veryLow { color: var(--cv-stage-neg); }
 .et-trend-text { margin-top: 4px; font-size: 12.5px; font-weight: 700; color: var(--cv-change); }
+.et-stale-note { margin-top: 2px; font-size: 11px; color: var(--cv-label); }
 .et-demo-tag {
   display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 999px;
   font-size: 11px; font-weight: 700; color: var(--cv-label); background: var(--sp-lilac-50);
@@ -40,19 +40,10 @@
   box-shadow: 0 4px 16px rgba(127,119,221,0.05);
 }
 .et-chart-title { font-size: 12.5px; font-weight: 800; color: var(--cv-ink); margin: 0 0 4px 2px; }
-.et-chart-title:not(:first-child) { margin-top: 12px; }
 .et-chart-row { display: flex; align-items: flex-start; }
 .et-axis { flex-shrink: 0; display: block; }
 .et-axis-text { font-family: var(--sp-font-sans); font-size: 10.5px; font-weight: 700; fill: var(--cv-label); }
-.et-scroll {
-  flex: 1 1 auto; min-width: 0;
-  overflow-x: auto; overflow-y: hidden;
-  cursor: grab; touch-action: pan-x;
-  scrollbar-width: thin;
-}
-.et-scroll:active { cursor: grabbing; }
-.et-scroll::-webkit-scrollbar { height: 4px; }
-.et-scroll::-webkit-scrollbar-thumb { background: rgba(200,180,220,.45); border-radius: 10px; }
+.et-plot { flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .et-caption { margin: 4px 0 0 2px; font-size: 11.5px; color: var(--cv-title); }
 
 .et-grid-line { stroke: var(--sp-faint); stroke-width: 1; stroke-dasharray: 2 4; opacity: .55; }
@@ -61,30 +52,29 @@
 .et-time-label text { font-family: var(--sp-font-sans); font-size: 10.5px; font-weight: 600; fill: var(--cv-label); }
 .et-empty-text { font-family: var(--sp-font-sans); font-size: 12px; font-weight: 700; fill: var(--cv-label); }
 
-/* K 線：固定色票紫色（不用紅色）；直角 */
-.et-candle-box { fill: rgba(123,104,200,.18); stroke: var(--sp-lilac-500); stroke-width: 1.4; }
-.et-candle-flat { stroke: var(--sp-lilac-500); stroke-width: 2; }
-.et-candle-avg { stroke: var(--sp-lilac-500); stroke-width: 2; }
-.et-candle.is-live { opacity: .55; }
-.et-candle.is-live .et-candle-box { stroke-dasharray: 3 2; }
-/* 空白格：淡色虛線外框 */
-.et-cell-empty { fill: rgba(200,188,216,.08); stroke: var(--sp-faint); stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; }
-.et-cell-empty.is-live { fill: rgba(200,188,216,.16); }
+/* 三條曲線：短期紫、中期藍、長期灰紫（固定色票，不隨主題色變，不用紅色） */
+.et-line-short { fill: none; stroke: var(--sp-lilac-500); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.et-line-mid { fill: none; stroke: var(--sp-sky-500); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; opacity: .85; }
+.et-line-long { fill: none; stroke: var(--sp-ink-soft); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; opacity: .7; }
+.et-line-short-solo { fill: var(--sp-lilac-500); }
+.et-line-mid-solo { fill: var(--sp-sky-500); opacity: .85; }
+.et-line-long-solo { fill: var(--sp-ink-soft); opacity: .7; }
+.et-vgrid { stroke: var(--sp-faint); stroke-width: 1; opacity: .35; }
+/* 滑鼠所在的時間點 */
+.et-active-line { stroke: var(--cv-label); stroke-width: 1; stroke-dasharray: 2 3; opacity: .7; }
+.et-active-short { fill: var(--sp-lilac-500); stroke: #fff; stroke-width: 1.5; }
+.et-active-mid { fill: var(--sp-sky-500); stroke: #fff; stroke-width: 1.5; }
+.et-active-long { fill: var(--sp-ink-soft); stroke: #fff; stroke-width: 1.5; }
 
-/* 長條：紅色只代表「起伏較大」；直角 */
-.et-bar.is-large { fill: var(--sp-em-anger-soft); }
-.et-bar.is-calm { fill: var(--sp-faint); }
-.et-bar.is-live { opacity: .6; }
-.et-threshold-line { stroke: var(--sp-em-anger-soft); stroke-width: 1; stroke-dasharray: 3 4; opacity: .45; }
-
-/* 回到現在 */
-.et-now-btn {
-  position: absolute; right: 12px; top: 8px;
-  border: 1px solid var(--theme-line); border-radius: 999px; cursor: pointer;
-  background: rgba(255,255,255,.92); color: var(--theme-deep);
-  padding: 3px 10px; font: inherit; font-size: 11.5px; font-weight: 800;
-  box-shadow: 0 2px 8px rgba(127,119,221,.12);
-}
+/* 圖例 */
+.et-chart-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; margin-bottom: 6px; }
+.et-chart-head .et-chart-title { margin: 0 0 0 2px; }
+.et-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.et-legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; color: var(--cv-ink); white-space: nowrap; }
+.et-legend-swatch { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.et-legend-swatch.is-short { background: var(--sp-lilac-500); }
+.et-legend-swatch.is-mid { background: var(--sp-sky-500); opacity: .85; }
+.et-legend-swatch.is-long { background: var(--sp-ink-soft); opacity: .7; }
 
 /* 提示框 */
 .et-tip {
