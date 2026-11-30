@@ -44,11 +44,31 @@ export function hslToRgb(h, s, l) {
 export const hueToRgb = (hue) => (hue == null ? null : hslToRgb(hue / 360, 0.68, 0.6));
 
 // ── 分數 / 階段（階段一律由分數決定） ──────────────────
-export const valenceOf = (r) =>
-  Math.min(100, Math.max(0, Math.round(
-    ((r.joy ?? 0) * 1.5 - (r.sadness ?? 0) - (r.anger ?? 0) - (r.fear ?? 0) - (r.disgust ?? 0)
-      + (r.surprise ?? 0) * 0.5 + 150) / 4
-  )));
+// 綜合分數（0–100）：六種情緒分數加權平均各情緒的效價值，沒有情緒的部分以中性 0.5 計。
+//   V = 100 × (Σ p·v + 0.5·n) ÷ (Σ p + n)，n = max(0, 100 − Σ p)
+// v 取自 NRC VAD Lexicon（Mohammad, 2018）；驚訝暫定中性 0.5。
+// 必須和情緒分析服務 Sentiment_Analysis/src/analyzer.py 的 valence_from_ekman 一致。
+export const EMOTION_VALENCE = {
+  joy: 0.96,       // NRC VAD: happiness（後端欄位 happiness → 前端 joy）
+  sadness: 0.052,
+  anger: 0.167,
+  fear: 0.073,
+  disgust: 0.052,
+  surprise: 0.5,   // 暫定中性（NRC VAD 原值 0.875）
+};
+
+export const valenceOf = (r) => {
+  let weighted = 0, total = 0;
+  for (const [k, v] of Object.entries(EMOTION_VALENCE)) {
+    const p = Math.min(100, Math.max(0, Number(r[k]) || 0));
+    weighted += p * v;
+    total += p;
+  }
+  const neutral = Math.max(0, 100 - total);
+  const denominator = total + neutral;
+  if (!denominator) return 50;
+  return Math.min(100, Math.max(0, Math.round((100 * (weighted + 0.5 * neutral)) / denominator)));
+};
 export const stageOf = (v) => (v >= 67 ? "positive" : v <= 33 ? "negative" : "neutral");
 
 // ── 色環混色 ──────────────────────────────────────────

@@ -14,6 +14,47 @@ import requests
 logger = logging.getLogger(__name__)
 
 
+# ── 綜合分數（valence，0–100）────────────────────────────────────
+# 以六種情緒分數為權重，對每種情緒的效價值做加權平均：
+#   V = 100 × (Σ p_e·v_e + 0.5·n) ÷ (Σ p_e + n)，n = max(0, 100 − Σ p_e)
+# - v_e：NRC VAD Lexicon（Mohammad, 2018）中該情緒詞的 valence（0 最負面、1 最正面）
+# - 驚訝暫定為中性 0.5：驚訝可能因好事也可能因壞事（Noordewier & Breugelmans, 2013）
+# - n：「沒有情緒的部分」，以中性 0.5 計；六種情緒都很弱時分數會靠近 50，
+#   不會因為只有一點點快樂就變成很正面
+# 前端備用公式（frontend-react/src/lib/theme.js 的 valenceOf）必須和這裡一致。
+EMOTION_VALENCE = {
+    "happiness": 0.960,  # NRC VAD: happiness
+    "sadness": 0.052,    # NRC VAD: sadness
+    "anger": 0.167,      # NRC VAD: anger
+    "fear": 0.073,       # NRC VAD: fear
+    "disgust": 0.052,    # NRC VAD: disgust
+    "surprise": 0.5,     # 暫定中性（NRC VAD 原值 0.875）
+}
+
+
+def valence_from_ekman(ekman: Dict[str, Any]) -> float:
+    """由六種情緒分數（各 0–100）計算綜合分數 valence（0–100）。
+
+    不在這裡四捨五入：後端存檔時才取整數一次，和前端備用公式的結果完全一致。
+    """
+    weighted = 0.0
+    total = 0.0
+    for emotion, v in EMOTION_VALENCE.items():
+        try:
+            p = float(ekman.get(emotion, 0) or 0)
+        except (TypeError, ValueError):
+            p = 0.0
+        p = min(100.0, max(0.0, p))
+        weighted += p * v
+        total += p
+    neutral = max(0.0, 100.0 - total)
+    denominator = total + neutral
+    if denominator == 0:
+        return 50.0
+    valence = 100.0 * (weighted + 0.5 * neutral) / denominator
+    return min(100.0, max(0.0, valence))
+
+
 class AnalyzeError(Exception):
     """通用分析錯誤"""
     pass
@@ -182,9 +223,7 @@ def _go_emotions_to_analysis(scores: Dict[str, float]) -> Dict[str, Any]:
 
     positive = ekman["happiness"] / 100
     negative = sum(ekman[key] for key in ("sadness", "anger", "fear", "disgust")) / 100
-    polarity_total = positive + negative
-    valence = 50.0 if polarity_total == 0 else 50 + 50 * (positive - negative) / polarity_total
-    valence = round(min(100.0, max(0.0, valence)), 1)
+    valence = valence_from_ekman(ekman)
 
     emotion_weights = {
         "happiness": (0.65, 0.7),
@@ -433,7 +472,10 @@ def analyze_with_configured_models(
         ):
             try:
                 result = future.result()
-                normalize_emotion_result(result)  # 格式不對就當作這個模型失敗
+                normalized = normalize_emotion_result(result)  # 格式不對就當作這個模型失敗
+                # 把計算好的綜合分數放回結果（模型本身不輸出 valence）
+                result = dict(result)
+                result["vad"] = {**(result.get("vad") or {}), "valence": normalized["vad"]["valence"]}
                 results.append((label, result))
             except Exception as error:
                 errors.append((label, error))
@@ -487,18 +529,11 @@ def normalize_emotion_result(result: Dict[str, Any]) -> Dict[str, Any]:
             raise AnalyzeError(f"模型回傳的 {emotion} 分數超出 0 到 100 範圍。")
         normalized_ekman[emotion] = score
 
-    positive = float(ekman.get("happiness", 0))
-    negative = sum(
-        float(ekman.get(emotion, 0))
-        for emotion in ("sadness", "anger", "fear", "disgust")
-    )
-    polarity_total = positive + negative
-    derived_valence = 50.0 if polarity_total == 0 else 50 + 50 * (positive - negative) / polarity_total
-
     return {
         "ekman": normalized_ekman,
         "vad": {
-            "valence": float(vad.get("valence", derived_valence)),
+            # 一律由六種情緒計算，不採用模型自行給的 valence（模型沒有固定尺度）
+            "valence": valence_from_ekman(normalized_ekman),
             "arousal": float(vad.get("arousal", 50)),
             "dominance": float(vad.get("dominance", 50)),
         },
