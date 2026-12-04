@@ -3,8 +3,10 @@
 // - 短期線（紫）：每分鐘一點，最近 SHORT_WINDOW_MINUTES 分鐘的平均
 // - 中期線（藍）：每分鐘一點，最近 MID_WINDOW_MINUTES 分鐘的平均
 // - 長期線（灰紫）：每分鐘一點，最近 LONG_WINDOW_MINUTES 分鐘的平均
-// - 點和點之間用「單調三次樣條」（monotone cubic，Fritsch & Carlson, 1980）連成平滑曲線：
-//   曲線一定經過每個算出來的點，且不會畫出高於或低於相鄰兩點的假波峰
+// - 點和點之間用「單調三次 Hermite 插值」（monotone cubic interpolation）連成平滑曲線：
+//   切線用 Fritsch & Butland (1984) 的加權調和平均（與 MATLAB pchip、SciPy PchipInterpolator 相同），
+//   符合 Fritsch & Carlson (1980) 的單調條件，所以曲線一定經過每個算出來的點，
+//   且不會畫出高於或低於相鄰兩點的假波峰
 // - X 軸只有最近 VIEW_MINUTES 分鐘；最左邊的點可能略超出圖外，由 SVG 裁掉
 // 顏色固定用色票（不隨主題色變，也不用紅色）。
 
@@ -32,7 +34,8 @@ export function ScoreAxis({ domain, width }) {
   );
 }
 
-// 單調三次樣條（Fritsch–Carlson）：回傳 SVG path 的 d
+// 單調三次 Hermite 插值：回傳 SVG path 的 d
+// 切線：Fritsch & Butland (1984)；兩端點用單側斜率（簡化，pchip 用三點公式）
 export function monotonePath(pts) {
   const n = pts.length;
   if (n === 0) return "";

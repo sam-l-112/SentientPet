@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 # 以六種情緒分數為權重，對每種情緒的效價值做加權平均：
 #   V = 100 × (Σ p_e·v_e + 0.5·n) ÷ (Σ p_e + n)，n = max(0, 100 − Σ p_e)
 # - v_e：NRC VAD Lexicon（Mohammad, 2018）中該情緒詞的 valence（0 最負面、1 最正面）
-# - 驚訝暫定為中性 0.5：驚訝可能因好事也可能因壞事（Noordewier & Breugelmans, 2013）
+# - 驚訝使用 NRC VAD 原值 0.875：英文 surprise 的評分偏向「驚喜」，屬於正向
 # - n：「沒有情緒的部分」，以中性 0.5 計；六種情緒都很弱時分數會靠近 50，
 #   不會因為只有一點點快樂就變成很正面
 # 前端備用公式（frontend-react/src/lib/theme.js 的 valenceOf）必須和這裡一致。
@@ -28,7 +28,7 @@ EMOTION_VALENCE = {
     "anger": 0.167,      # NRC VAD: anger
     "fear": 0.073,       # NRC VAD: fear
     "disgust": 0.052,    # NRC VAD: disgust
-    "surprise": 0.5,     # 暫定中性（NRC VAD 原值 0.875）
+    "surprise": 0.875,   # NRC VAD: surprise
 }
 
 

@@ -22,7 +22,7 @@ components/
 | `index.js` | 分頁註冊（key、標籤、排序、元件），載入本包樣式 |
 | `TrendView.jsx` | 分頁本體：頂部摘要、「?」使用說明、曲線圖 |
 | `TrendCharts.jsx` | 曲線圖外框：圖例、Y 軸、提示框 |
-| `LineChart.jsx` | 三條曲線（SVG）；`monotonePath()` 是單調三次樣條曲線 |
+| `LineChart.jsx` | 三條曲線（SVG）；`monotonePath()` 是單調三次 Hermite 插值 |
 | `Guide.jsx` | 3 步導覽（localStorage 記錄已看過） |
 | `calc.js` | 純計算：增量式 sliding window（`createSlidingWindow()`）、每分鐘的點、狀態詞、摘要、Y 軸範圍 |
 | `useNow.js` | 目前時間（定時檢查 + 回到前景時更新） |
@@ -43,7 +43,7 @@ components/
    - **中期線（藍）**：最近 10 分鐘的平均
    - **長期線（灰紫）**：最近 30 分鐘的平均，最平滑
 4. **不斷線**：視窗內沒有訊息時，延續這條線上一個算出來的平均；只有第一則訊息之前沒有線。
-5. **曲線畫法**：點和點之間用單調三次樣條（monotone cubic interpolation，Fritsch & Carlson, 1980）連成平滑曲線。曲線一定經過每個算出來的點，且不會畫出高於或低於相鄰兩點的假波峰，所以不會改變數值本身。
+5. **曲線畫法**：點和點之間用單調三次 Hermite 插值（monotone cubic interpolation）連成平滑曲線。切線用 Fritsch & Butland (1984) 的加權調和平均（與 MATLAB `pchip`、SciPy `PchipInterpolator` 相同），符合 Fritsch & Carlson (1980) 證明的單調條件，所以曲線一定經過每個算出來的點，且不會畫出高於或低於相鄰兩點的假波峰，不會改變數值本身。
 6. **X 軸**：只顯示最近 30 分鐘，右端是「現在」，時間往前走時整張圖往左移，不能往回拖曳。
 
 對話很稀疏時（例如幾分鐘才一則），移動平均只有在訊息進出視窗時才會變，所以曲線會呈現「平台 → S 形轉折 → 平台」的樣子；訊息越密，曲線越接近連續起伏。

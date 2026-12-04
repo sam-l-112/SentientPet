@@ -46,7 +46,7 @@ export const hueToRgb = (hue) => (hue == null ? null : hslToRgb(hue / 360, 0.68,
 // ── 分數 / 階段（階段一律由分數決定） ──────────────────
 // 綜合分數（0–100）：六種情緒分數加權平均各情緒的效價值，沒有情緒的部分以中性 0.5 計。
 //   V = 100 × (Σ p·v + 0.5·n) ÷ (Σ p + n)，n = max(0, 100 − Σ p)
-// v 取自 NRC VAD Lexicon（Mohammad, 2018）；驚訝暫定中性 0.5。
+// v 取自 NRC VAD Lexicon（Mohammad, 2018）；驚訝使用原值 0.875（英文 surprise 偏向「驚喜」）。
 // 必須和情緒分析服務 Sentiment_Analysis/src/analyzer.py 的 valence_from_ekman 一致。
 export const EMOTION_VALENCE = {
   joy: 0.96,       // NRC VAD: happiness（後端欄位 happiness → 前端 joy）
@@ -54,7 +54,7 @@ export const EMOTION_VALENCE = {
   anger: 0.167,
   fear: 0.073,
   disgust: 0.052,
-  surprise: 0.5,   // 暫定中性（NRC VAD 原值 0.875）
+  surprise: 0.875, // NRC VAD: surprise
 };
 
 export const valenceOf = (r) => {
