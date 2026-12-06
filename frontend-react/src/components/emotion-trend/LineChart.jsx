@@ -1,22 +1,20 @@
 // LineChart — 中、長期情緒曲線圖（SVG）：同一張圖三條線、共用 Y 軸。
 //
-// - 短期線（紫）：每分鐘一點，最近 SHORT_WINDOW_MINUTES 分鐘的平均
-// - 中期線（藍）：每分鐘一點，最近 MID_WINDOW_MINUTES 分鐘的平均
-// - 長期線（灰紫）：每分鐘一點，最近 LONG_WINDOW_MINUTES 分鐘的平均
+// - 短期線（紫）：每分鐘一點，最近 windows.short 分鐘的平均（預設 SHORT_WINDOW_MINUTES）
+// - 中期線（藍）：每分鐘一點，最近 windows.mid 分鐘的平均（預設 MID_WINDOW_MINUTES）
+// - 長期線（灰紫）：每分鐘一點，最近 windows.long 分鐘的平均（預設 LONG_WINDOW_MINUTES）
 // - 點和點之間用「單調三次 Hermite 插值」（monotone cubic interpolation）連成平滑曲線：
 //   切線用 Fritsch & Butland (1984) 的加權調和平均（與 MATLAB pchip、SciPy PchipInterpolator 相同），
 //   符合 Fritsch & Carlson (1980) 的單調條件，所以曲線一定經過每個算出來的點，
 //   且不會畫出高於或低於相鄰兩點的假波峰
-// - X 軸只有最近 VIEW_MINUTES 分鐘；最左邊的點可能略超出圖外，由 SVG 裁掉
+// - X 軸只有最近 viewMs（= 長期線的分鐘數，最少 MIN_VIEW_MINUTES）；最左邊的點可能略超出圖外，由 SVG 裁掉
 // 顏色固定用色票（不隨主題色變，也不用紅色）。
 
 import React from "react";
-import { LABEL_EVERY_MINUTES } from "./constants.js";
 import { hhmm, floorTo } from "./calc.js";
 
 export const CHART_H = 200;
 const PAD_TOP = 12, PAD_BOT = 24;
-const LABEL_MS = LABEL_EVERY_MINUTES * 60 * 1000;
 
 export function chartY(domain) {
   const plotH = CHART_H - PAD_TOP - PAD_BOT;
@@ -92,12 +90,13 @@ function Curve({ segs, className }) {
 const LINE_ORDER = ["long", "mid", "short"]; // 由下往上畫：短期線在最上層
 
 export default function LineChart({
-  samples, start, width, xOf, colW, domain, activeIdx, onTip, empty, emptyText,
+  samples, start, width, xOf, colW, domain, activeIdx, onTip, empty, emptyText, labelEvery,
 }) {
+  const LABEL_MS = labelEvery * 60 * 1000;
   const y = chartY(domain);
   const top = y(domain.hi), bottom = y(domain.lo);
 
-  // 時間標籤：對齊時鐘每 LABEL_EVERY_MINUTES 分鐘
+  // 時間標籤：對齊時鐘每 labelEvery 分鐘（由 TrendCharts 依 X 軸長度與寬度決定）
   const labels = [];
   if (samples.length) {
     const t1 = samples[samples.length - 1].t;

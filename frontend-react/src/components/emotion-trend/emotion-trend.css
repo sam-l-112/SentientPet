@@ -110,3 +110,25 @@
 }
 .et-guide-skip { border: 1px solid var(--theme-hair); background: transparent; color: var(--cv-label); }
 .et-guide-next { border: none; background: var(--theme-deep); color: #fff; }
+
+/* 三條線的時間設定 */
+.et-window-settings {
+  background: #fff;
+  border: 1px solid rgba(200,180,220,.22);
+  border-radius: 14px; padding: 10px 12px;
+}
+.et-window-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.et-window-title { font-size: 12.5px; font-weight: 800; color: var(--cv-ink); }
+.et-window-reset {
+  border: none; background: transparent; cursor: pointer; padding: 2px 4px;
+  font: inherit; font-size: 12px; font-weight: 700; color: var(--cv-label); text-decoration: underline;
+}
+.et-window-fields { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px; }
+.et-window-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--cv-ink); }
+.et-window-input {
+  width: 52px; padding: 4px 6px; border-radius: 8px;
+  border: 1px solid rgba(200,180,220,.6); background: #fff;
+  font: inherit; font-size: 13px; text-align: center; color: var(--cv-ink);
+}
+.et-window-input:focus { outline: 2px solid var(--sp-lilac-500, #7F77DD); outline-offset: 1px; }
+.et-window-hint { margin-top: 6px; font-size: 11px; color: var(--cv-title); }

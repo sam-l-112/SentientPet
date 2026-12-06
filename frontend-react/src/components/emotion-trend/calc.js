@@ -12,24 +12,35 @@
 // 3. 視窗內沒有訊息時，延續這條線上一個值（held = true），線不斷開；
 //    第一則訊息之前沒有值。
 //
-// buildSeries(history, now) → { samples, points, start, now }
-//   samples：圖上最近 VIEW_MINUTES 分鐘、每分鐘一個點，最後一點是「現在」；
+// buildSeries(history, now, windows) → { samples, points, start, now, viewMs }
+//   windows：三條線各自的分鐘數 { short, mid, long }（使用者可自己設定）
+//   samples：圖上最近 viewMs、每分鐘一個點，最後一點是「現在」；
 //   每點有 short / mid / long：{ avg, count, held }。
 
 import {
-  SHORT_WINDOW_MINUTES, MID_WINDOW_MINUTES, LONG_WINDOW_MINUTES, SAMPLE_MINUTES, VIEW_MINUTES,
+  SAMPLE_MINUTES, MIN_VIEW_MINUTES, LABEL_STEPS, LABEL_MIN_PX,
   SCORE_MIN, SCORE_MAX, STATUS_CUTS, TREND_SAME_RANGE, TREND_COMPARE_MINUTES,
 } from "./constants.js";
 
 const MIN = 60 * 1000;
 export const SAMPLE_MS = SAMPLE_MINUTES * MIN;
-export const VIEW_MS = VIEW_MINUTES * MIN;
 
-export const LINES = [
-  { key: "short", minutes: SHORT_WINDOW_MINUTES },
-  { key: "mid", minutes: MID_WINDOW_MINUTES },
-  { key: "long", minutes: LONG_WINDOW_MINUTES },
-];
+export const LINES = [{ key: "short" }, { key: "mid" }, { key: "long" }];
+
+// 圖上 X 軸的長度 = 長期線的分鐘數（三條線裡最長），最少 MIN_VIEW_MINUTES
+export const viewMsOf = (windows) => Math.max(MIN_VIEW_MINUTES, windows.long) * MIN;
+
+// 時間標籤間隔（分鐘）：依 X 軸長度取 LABEL_STEPS，標籤太擠時往上一級（1 → 2 → 5 → 10…）
+export function labelEveryMinutes(viewMinutes, pxPerMinute) {
+  const ladder = [1, 2, 5, 10, 15, 30];
+  let every = LABEL_STEPS.find((s) => viewMinutes <= s.upTo).every;
+  for (const step of ladder) {
+    if (step < every) continue;
+    every = step;
+    if (step * pxPerMinute >= LABEL_MIN_PX) break;
+  }
+  return every;
+}
 
 export const floorTo = (ms, size) => Math.floor(ms / size) * size;
 const ceilTo = (ms, size) => Math.ceil(ms / size) * size;
@@ -58,20 +69,21 @@ export function createSlidingWindow(size) {
   };
 }
 
-export function buildSeries(history, now) {
+export function buildSeries(history, now, windows) {
   const points = toPoints(history);
+  const viewMs = viewMsOf(windows);
   // 每個桶子以「結束時間」標示：桶子 t 收 (t − 1 分鐘, t]；「現在」所在那一分鐘的桶子標示為 now
   const lastFull = floorTo(now, SAMPLE_MS);
   const nowBucketEnd = now > lastFull ? now : lastFull;
-  const start = now - VIEW_MS;
+  const start = now - viewMs;
   const firstShown = floorTo(start, SAMPLE_MS);       // 比左邊緣早一點，讓線從邊緣接進來
-  const maxWindow = Math.max(...LINES.map((l) => l.minutes));
+  const maxWindow = Math.max(...LINES.map(({ key }) => windows[key]));
   // 從圖的左邊緣再往前一個最長視窗開始滑，讓左邊緣的值是完整視窗算出來的；
   // 若更早就有訊息，從第一則訊息開始滑，讓「延續的值」也是真正算出來的平均
   let firstBucket = firstShown - (maxWindow - 1) * SAMPLE_MS;
   if (points.length) firstBucket = Math.min(firstBucket, ceilTo(points[0].t, SAMPLE_MS));
 
-  const windows = Object.fromEntries(LINES.map((l) => [l.key, createSlidingWindow(l.minutes / SAMPLE_MINUTES)]));
+  const sliders = Object.fromEntries(LINES.map(({ key }) => [key, createSlidingWindow(windows[key] / SAMPLE_MINUTES)]));
   const lastVal = Object.fromEntries(LINES.map((l) => [l.key, null]));
 
   let p = 0;
@@ -86,7 +98,7 @@ export function buildSeries(history, now) {
     while (p < points.length && points[p].t <= t) { bucket.sum += points[p].score; bucket.count++; p++; }
     const sample = { t, live, hasMsg: bucket.count > 0 };
     LINES.forEach(({ key }) => {
-      const w = windows[key].push(bucket);
+      const w = sliders[key].push(bucket);
       if (w.avg != null) {
         lastVal[key] = w.avg;
         sample[key] = { avg: w.avg, count: w.count, held: false };
@@ -97,7 +109,7 @@ export function buildSeries(history, now) {
     if (t >= firstShown) samples.push(sample);
   });
 
-  return { samples, points, start, now };
+  return { samples, points, start, now, viewMs };
 }
 
 // 狀態詞（5 層）
@@ -110,7 +122,7 @@ export function statusOf(score) {
   return "veryHigh";
 }
 
-// 頂部摘要：目前綜合分數 = 短期線的最新值（最近 SHORT_WINDOW_MINUTES 分鐘平均）；
+// 頂部摘要：目前綜合分數 = 短期線的最新值（最近 windows.short 分鐘平均）；
 // 最近這段沒有訊息時是延續的值（stale = true）。
 // 趨勢：短期線現在的值和 TREND_COMPARE_MINUTES 分鐘前的值相比。
 export function buildSummary({ samples, points }) {

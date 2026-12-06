@@ -20,13 +20,15 @@ components/
 | 檔案 | 內容 |
 |---|---|
 | `index.js` | 分頁註冊（key、標籤、排序、元件），載入本包樣式 |
-| `TrendView.jsx` | 分頁本體：頂部摘要、「?」使用說明、曲線圖 |
+| `TrendView.jsx` | 分頁本體：頂部摘要、「?」使用說明、時間設定、曲線圖 |
+| `WindowSettings.jsx` | 三條線的時間設定（短期、中期、長期各一個輸入框） |
+| `useWindowSettings.js` | 三條線的分鐘數：讀寫瀏覽器 localStorage、限制在 1～30 的整數 |
 | `TrendCharts.jsx` | 曲線圖外框：圖例、Y 軸、提示框 |
 | `LineChart.jsx` | 三條曲線（SVG）；`monotonePath()` 是單調三次 Hermite 插值 |
 | `Guide.jsx` | 3 步導覽（localStorage 記錄已看過） |
 | `calc.js` | 純計算：增量式 sliding window（`createSlidingWindow()`）、每分鐘的點、狀態詞、摘要、Y 軸範圍 |
 | `useNow.js` | 目前時間（定時檢查 + 回到前景時更新） |
-| `constants.js` | 可調參數：`SHORT_WINDOW_MINUTES`、`MID_WINDOW_MINUTES`、`LONG_WINDOW_MINUTES`、`VIEW_MINUTES`… |
+| `constants.js` | 可調參數：`SHORT_WINDOW_MINUTES`、`MID_WINDOW_MINUTES`、`LONG_WINDOW_MINUTES`、`MIN_VIEW_MINUTES`、`LABEL_STEPS`… |
 | `emotionTrendCopy.js` | 所有文字 |
 | `emotion-trend.css` | 本包樣式（`.et-*`） |
 | `fixtures.js` | 測試用假資料（只在開發模式） |
@@ -39,12 +41,13 @@ components/
    - 平均 = running 總和 ÷ running 則數（簡單算術平均，四捨五入到整數）
    - 每移動一步只做一次加法和一次減法，不必每次重新加總整個視窗
 3. **三條線**：
-   - **短期線（紫）**：最近 3 分鐘（3 個桶子）的平均，反應最快、起伏最大
-   - **中期線（藍）**：最近 10 分鐘的平均
-   - **長期線（灰紫）**：最近 30 分鐘的平均，最平滑
+   - **短期線（紫）**：預設最近 1 分鐘（1 個桶子）的平均，反應最快、起伏最大
+   - **中期線（藍）**：預設最近 5 分鐘的平均
+   - **長期線（灰紫）**：預設最近 10 分鐘的平均，最平滑
+   - 三條線的分鐘數可以在分頁上自己調整（1～30）
 4. **不斷線**：視窗內沒有訊息時，延續這條線上一個算出來的平均；只有第一則訊息之前沒有線。
 5. **曲線畫法**：點和點之間用單調三次 Hermite 插值（monotone cubic interpolation）連成平滑曲線。切線用 Fritsch & Butland (1984) 的加權調和平均（與 MATLAB `pchip`、SciPy `PchipInterpolator` 相同），符合 Fritsch & Carlson (1980) 證明的單調條件，所以曲線一定經過每個算出來的點，且不會畫出高於或低於相鄰兩點的假波峰，不會改變數值本身。
-6. **X 軸**：只顯示最近 30 分鐘，右端是「現在」，時間往前走時整張圖往左移，不能往回拖曳。
+6. **X 軸**：長度等於長期線的分鐘數（最少 5 分鐘），右端是「現在」，時間往前走時整張圖往左移，不能往回拖曳。
 
 對話很稀疏時（例如幾分鐘才一則），移動平均只有在訊息進出視窗時才會變，所以曲線會呈現「平台 → S 形轉折 → 平台」的樣子；訊息越密，曲線越接近連續起伏。
 
@@ -52,15 +55,16 @@ components/
 
 | 項目 | 值 | 位置 |
 |---|---|---|
-| 短期視窗 | 最近 3 分鐘 | `SHORT_WINDOW_MINUTES` |
-| 中期視窗 | 最近 10 分鐘 | `MID_WINDOW_MINUTES` |
-| 長期視窗 | 最近 30 分鐘 | `LONG_WINDOW_MINUTES` |
+| 三條線的時間 | 使用者可在分頁上自己輸入 1～30 分鐘的整數，且必須 短期 < 中期 < 長期（超出時改成最接近的合法值），記在瀏覽器（`sentientpet.emotionTrend.windows`）；下面三列是預設值 | `MIN_WINDOW_MINUTES` / `MAX_WINDOW_MINUTES` |
+| 短期視窗 | 最近 1 分鐘 | `SHORT_WINDOW_MINUTES` |
+| 中期視窗 | 最近 5 分鐘 | `MID_WINDOW_MINUTES` |
+| 長期視窗 | 最近 10 分鐘 | `LONG_WINDOW_MINUTES` |
 | 桶子／取點間隔 | 每 1 分鐘 | `SAMPLE_MINUTES` |
-| X 軸長度 | 最近 30 分鐘（不能往回拖曳） | `VIEW_MINUTES` |
-| 時間標籤 | 每 5 分鐘 | `LABEL_EVERY_MINUTES` |
+| X 軸長度 | 等於長期線的分鐘數，最少 5 分鐘（不能往回拖曳） | `MIN_VIEW_MINUTES` |
+| 時間標籤 | 依 X 軸長度：10 分鐘以內每 1 分鐘、20 分鐘以內每 2 分鐘、其他每 5 分鐘；面板太窄時自動加大間隔 | `LABEL_STEPS` / `LABEL_MIN_PX` |
 | Y 軸 | 0–100，圖上的值超出時自動延伸（負數完整畫出，並畫 0 線）；只看圖上的值 | `SCORE_MIN` / `SCORE_MAX` |
 | 狀態詞 | ≤20 很負面、≤40 偏負面、<60 中性、<80 偏正面、≥80 很正面 | `STATUS_CUTS` |
-| 目前綜合分數 | 短期線的最新值（最近 3 分鐘平均）；這段沒有訊息時是延續的值並標註 | `calc.js` `buildSummary` |
+| 目前綜合分數 | 短期線的最新值（預設最近 1 分鐘平均）；這段沒有訊息時是延續的值並標註 | `calc.js` `buildSummary` |
 | 趨勢句 | 短期線現在的值和 10 分鐘前相比，差距 < 5 算差不多；任一方是延續值時顯示資料不足 | `TREND_SAME_RANGE` / `TREND_COMPARE_MINUTES` |
 | 時間來源 | 情緒紀錄的 `analyzed_at` | `calc.js` `toPoints` |
 | 線的顏色 | 短期 `--sp-lilac-500`（紫）、中期 `--sp-sky-500`（藍）、長期 `--sp-ink-soft`（灰紫），不隨主題色變、不用紅色 | `emotion-trend.css` |
