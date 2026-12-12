@@ -6,8 +6,10 @@ const axios = require('axios');
 const path = require("path")
 const cors = require('cors') //處理跨域問題
 const fs = require('fs')
+const authTokens = require('./services/authTokens')
 
 const app = express()
+authTokens.assertAuthConfig()
 
 // -- Log 
 const logDir = path.join(__dirname, './logs')
@@ -22,7 +24,13 @@ const accessLogStream = fs.createWriteStream(
 const pool = require('./config/database')
 
 // -- set 基本設定
-app.set('trust proxy', true)
+const trustProxyHops = process.env.TRUST_PROXY_HOPS === undefined
+    ? 0
+    : Number(process.env.TRUST_PROXY_HOPS)
+if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0) {
+    throw new Error('TRUST_PROXY_HOPS must be a non-negative integer')
+}
+app.set('trust proxy', trustProxyHops)
 
 // -- Middleware
 app.use(morgan('combined')) // console 輸出
@@ -36,7 +44,8 @@ app.use(cors({
 	    process.env.FRONTEND_URL_VITE,
     ].filter(Boolean),
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'Authorization']
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true
 }))
 app.use(express.json())
 // app.use(express.static(path.join(__dirname, '../frontend')))

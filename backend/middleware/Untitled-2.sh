@@ -1,0 +1,1 @@
+sudo mariadb -u root -p Sentient_pet < /home/prometheus/project/backend/migrations/001_login_attempts.sql

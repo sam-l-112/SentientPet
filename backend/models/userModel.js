@@ -10,6 +10,14 @@ exports.findByUsername = async (username) => {
     return rows[0] || null
 }
 
+exports.findById = async (userId) => {
+    const rows = await pool.query(
+        'SELECT user_id, username, email FROM users WHERE user_id = ?',
+        [userId]
+    )
+    return rows[0] || null
+}
+
 // 用信箱查詢（註冊檢查用）
 exports.findByEmail = async (email) => {
     const rows = await pool.query(

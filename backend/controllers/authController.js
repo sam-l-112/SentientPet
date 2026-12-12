@@ -1,9 +1,11 @@
-const express = require("express")
 const fs = require("fs")
 const path = require("path")
+const crypto = require('node:crypto')
 const bcrypt = require('bcrypt')
-const jwt = require('jsonwebtoken')
 const userModel = require('../models/userModel')
+const loginAttemptLimiter = require('../services/loginAttemptLimiter')
+const authSessionService = require('../services/authSessionService')
+const authTokens = require('../services/authTokens')
 const logFilePath = path.join(__dirname, "../logs/access.log")
 
 // ── Log 寫入函式 ───────────────────────────────
@@ -17,10 +19,16 @@ function writeLog(message) {
 exports.register = async (req, res) => {
     const { username, password, email } = req.body
 
- if (password.length < 8) {
+    if (typeof password !== 'string' || password.length < 8) {
         return res.status(400).json({
             success: false,
             message: '密碼至少需要 8 個字元'
+        })
+    }
+    if (typeof username !== 'string' || !username.trim() || typeof email !== 'string' || !email.trim()) {
+        return res.status(400).json({
+            success: false,
+            message: '請填寫帳號與信箱'
         })
     }
 
@@ -69,39 +77,40 @@ exports.register = async (req, res) => {
     }
 }
 
-// ── 登入 ──────────────────────────────────────
+async function issueSession(user, res) {
+    const sessionId = crypto.randomUUID()
+    const refreshSecret = authTokens.createRefreshSecret()
+    const refreshToken = `${sessionId}.${refreshSecret}`
+    const accessToken = authTokens.signAccessToken(user, sessionId)
+
+    await authSessionService.createSession(
+        sessionId,
+        user.user_id,
+        authTokens.hashRefreshSecret(refreshSecret)
+    )
+    authTokens.setAuthCookies(
+        res,
+        accessToken,
+        refreshToken,
+        authTokens.REFRESH_TTL_SECONDS * 1000
+    )
+}
+
 exports.login = async (req, res) => {
     const { username, password } = req.body
-
-    // 1. 基本驗證
-    if (!username || !password) {
+    if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
         return res.status(400).json({
             success: false,
             message: '請填寫帳號與密碼'
         })
     }
 
-    try{
+    try {
         const user = await userModel.findByUsername(username)
-
-        if (!user) {
-            // 帳號不存在 → 寫 Log 但回傳模糊訊息（避免帳號被猜測）
-            const log = `[AUTH FAILED] 帳號不存在: ${username} | IP: ${req.ip} | 時間: ${new Date().toLocaleString()}\n`
-            console.warn(log)
-            writeLog(log)
-            return res.status(401).json({
-                success: false,
-                message: '帳號或密碼錯誤'  // 故意不說哪個錯
-            })
-        }
-
-        // 3. bcrypt 比對密碼（不是明文比對！）
-        const isMatch = await bcrypt.compare(password, user.password)
-        //                                      ↑            ↑
-        //                               使用者輸入    資料庫雜湊
-
+        const isMatch = user && await bcrypt.compare(password, user.password)
         if (!isMatch) {
-            const log = `[AUTH FAILED] 密碼錯誤: ${username} | IP: ${req.ip} | 時間: ${new Date().toLocaleString()}\n`
+            await loginAttemptLimiter.recordFailure(username, loginAttemptLimiter.getClientIp(req))
+            const log = `[AUTH FAILED] 登入失敗: ${username} | IP: ${req.ip} | 時間: ${new Date().toLocaleString()}\n`
             console.warn(log)
             writeLog(log)
             return res.status(401).json({
@@ -110,58 +119,131 @@ exports.login = async (req, res) => {
             })
         }
 
-        // 4. 產生 JWT Token
-        const token = jwt.sign(
-            {
-                user_id:  user.user_id,
-                username: user.username
-            },
-            process.env.JWT_SECRET,
-            { expiresIn: '7d' }
-        )
+        await loginAttemptLimiter.clearUserFailure(username)
+        await issueSession(user, res)
 
-        // 5. 寫入成功 Log
         const log = `[AUTH SUCCESS] 使用者: ${username} | IP: ${req.ip} | 時間: ${new Date().toLocaleString()}\n`
         console.log(log)
         writeLog(log)
 
-        // 6. 回傳 Token（絕對不回傳密碼！）
-        res.json({
+        return res.json({
             success: true,
             message: '登入成功',
-            token,
             user: {
-                user_id:  user.user_id,
+                user_id: user.user_id,
                 username: user.username,
-                email:    user.email
+                email: user.email
             }
         })
-
-        // if(!user){
-        //     console.warn(`[AUTH FAILED]帳號不存在:  ${username} | IP: ${req.ip}`)
-        //     writeLog(`[AUTH FAILED]帳號不存在: ${username} | IP: ${req.ip} | 時間: ${new Date().toLocaleString()}\n`)
-        //     return res.json({message:"user not found"})
-        // }
-        // if(user.password!==password){
-        //     console.warn(`[AUTH FAILED]密碼錯誤: ${username} | IP: ${req.ip}`)
-        //     writeLog(`[AUTH FAILED]密碼錯誤: ${username} | IP: ${req.ip} | 時間: ${new Date().toLocaleString()}\n`)
-        //     return res.json({message:"wrong password"})
-        // }
-        
-        // const successLog = `[AUTH SUCCESS]使用者: ${username} | IP: ${req.ip} | 時間: ${new Date().toLocaleString()}`
-        // console.log(successLog)
-        // writeLog(successLog + '\n')
-        // res.json({
-        //     message:"login success",
-        //     user: { username: user.username }
-        // })
-
-    }catch (err) {
+    } catch (err) {
         console.error('login 錯誤:', err.message)
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: '伺服器錯誤'
         })
+    }
+}
+
+exports.me = async (req, res) => {
+    try {
+        const user = await userModel.findById(req.user.user_id)
+        if (!user) {
+            return res.status(401).json({ success: false, message: '登入狀態已失效' })
+        }
+        return res.json({
+            success: true,
+            user: {
+                user_id: user.user_id,
+                username: user.username,
+                email: user.email
+            }
+        })
+    } catch (err) {
+        console.error('auth/me 錯誤:', err.message)
+        return res.status(500).json({ success: false, message: '伺服器錯誤' })
+    }
+}
+
+exports.refresh = async (req, res) => {
+    const presentedToken = authTokens.readCookie(req, authTokens.REFRESH_COOKIE)
+    const parsedToken = authTokens.parseRefreshToken(presentedToken)
+    if (!parsedToken) {
+        authTokens.clearAuthCookies(res)
+        return res.status(401).json({ success: false, message: 'Refresh Token 無效或已過期' })
+    }
+
+    const nextSecret = authTokens.createRefreshSecret()
+    const nextToken = `${parsedToken.sessionId}.${nextSecret}`
+    try {
+        const user = await authSessionService.findActiveSessionUser(parsedToken.sessionId)
+        if (!user) {
+            authTokens.clearAuthCookies(res)
+            return res.status(401).json({ success: false, message: 'Refresh Token 無效或已過期' })
+        }
+        const accessToken = authTokens.signAccessToken(user, parsedToken.sessionId)
+
+        const result = await authSessionService.rotateRefreshToken(
+            parsedToken.sessionId,
+            authTokens.hashRefreshSecret(parsedToken.secret),
+            authTokens.hashRefreshSecret(nextSecret)
+        )
+        if (result.status !== 'rotated') {
+            authTokens.clearAuthCookies(res)
+            return res.status(401).json({ success: false, message: 'Refresh Token 無效或已使用' })
+        }
+
+        authTokens.setAuthCookies(
+            res,
+            accessToken,
+            nextToken,
+            Math.max(1, result.remainingSeconds) * 1000
+        )
+        return res.json({
+            success: true,
+            user: {
+                user_id: user.user_id,
+                username: user.username,
+                email: user.email
+            }
+        })
+    } catch (err) {
+        console.error('auth/refresh 錯誤:', err.message)
+        return res.status(500).json({ success: false, message: '伺服器錯誤' })
+    }
+}
+
+exports.logout = async (req, res) => {
+    const refresh = authTokens.parseRefreshToken(
+        authTokens.readCookie(req, authTokens.REFRESH_COOKIE)
+    )
+    try {
+        const revokedByRefresh = refresh
+            ? await authSessionService.revokeSessionWithRefreshToken(
+                refresh.sessionId,
+                authTokens.hashRefreshSecret(refresh.secret)
+            )
+            : false
+
+        if (!revokedByRefresh) {
+            const accessToken = authTokens.readCookie(req, authTokens.ACCESS_COOKIE)
+            if (accessToken) {
+                try {
+                    const decoded = authTokens.verifyAccessToken(accessToken)
+                    await authSessionService.revokeSession(decoded.sid)
+                } catch (err) {
+                    if (err.name !== 'JsonWebTokenError' && err.name !== 'TokenExpiredError') {
+                        throw err
+                    }
+                }
+            }
+        }
+
+        authTokens.clearAuthCookies(res)
+        return res.json({ success: true, message: '已登出' })
+    } catch (err) {
+        console.error('auth/logout 錯誤:', err.message)
+        authTokens.clearAuthCookies(res)
+        return res.status(500).json({ success: false, message: '伺服器錯誤' })
     }
 }
 

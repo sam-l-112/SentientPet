@@ -1,18 +1,30 @@
-const jwt = require('jsonwebtoken')
+const authSessionService = require('../services/authSessionService')
+const authTokens = require('../services/authTokens')
+const requireSameOrigin = require('./requireSameOrigin')
 
-module.exports = (req, res, next) => {
-    const authHeader = req.headers['authorization']
-    const token = authHeader && authHeader.split(' ')[1] // Bearer <token>
+module.exports = async (req, res, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !requireSameOrigin.isSameOrigin(req)) {
+        return res.status(403).json({ success: false, message: '不允許的請求來源' })
+    }
 
+    const token = authTokens.readCookie(req, authTokens.ACCESS_COOKIE)
     if (!token) {
-        return res.status(401).json({ message: '請先登入' })
+        return res.status(401).json({ success: false, message: '請先登入' })
     }
 
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET)
-        req.user = decoded // 後面 controller 可以用 req.user.user_id
-        next()
+        const decoded = authTokens.verifyAccessToken(token)
+        const active = await authSessionService.isSessionActive(decoded.sid, decoded.user_id)
+        if (!active) {
+            return res.status(401).json({ success: false, message: '登入狀態已失效' })
+        }
+        req.user = decoded
+        return next()
     } catch (err) {
-        return res.status(403).json({ message: 'Token 無效或已過期' })
+        if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
+            return res.status(401).json({ success: false, message: 'Token 無效或已過期' })
+        }
+        console.error('auth middleware 錯誤:', err.message)
+        return res.status(500).json({ success: false, message: '伺服器錯誤' })
     }
 }

@@ -190,5 +190,26 @@ COPY . .
 CMD ["pm2-runtime", "start", "app.js", "--name", "sentient-pet"]
 ```
 
+## 登入失敗鎖定與驗證
+
+`POST /api/auth/login` 會依帳號和來源 IP 分別計算失敗次數。連續 3 次驗證失敗後，該帳號或 IP 的登入請求會收到 `429`，並以 `Retry-After` 回報剩餘秒數；鎖定 15 秒後可再試。成功登入會清除該帳號的失敗次數。計數存放於 MariaDB，因此 PM2 多個 worker 會共用狀態。
+
+部署前，請先對 `.env` 中 `DB_DATABASE` 指定的資料庫執行一次 migration（將 `ADMIN_USER`、`DB_NAME` 換成實際值）：`mariadb -u ADMIN_USER -p DB_NAME < migrations/001_login_attempts.sql`。應用程式資料庫帳號只需對此資料表有 `SELECT`、`INSERT`、`UPDATE`、`DELETE` 權限，不需要 `CREATE` 權限。
+
+反向代理部署時，請只設定實際可信任的代理跳數，例如前端只有一層 Nginx 時，在 `.env` 設定 `TRUST_PROXY_HOPS=1`。沒有代理時省略此設定（預設 `0`）；不要把不可信任的轉送標頭當成來源 IP。
+
+在自己的測試環境啟動後端後，可連續送出 4 次錯誤密碼。預期前三次回 `401`，第四次回 `429`，且包含 `Retry-After` 標頭：
+
+```bash
+for i in 1 2 3 4; do
+  curl -sS -D - -o /dev/null -w '\n%{http_code} %{time_total}s\n' \
+    -X POST http://localhost:3000/api/auth/login \
+    -H 'Content-Type: application/json' \
+    -d "{\"username\":\"lockout-test\",\"password\":\"wrong_$i\"}"
+done
+```
+
+等待至少 16 秒後，同一來源再送一次，預期回到一般驗證結果（此測試帳號不存在時為 `401`）。請在隔離測試環境執行；同一來源 IP 上其他測試帳號也會共用 IP 失敗計數。
+
 ### services/ Directory
 - **aiService.js** (JavaScript format): Contains logic for integrating with AI services, such as processing chat inputs through an AI model for responses.
