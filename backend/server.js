@@ -9,6 +9,7 @@ const fs = require('fs')
 const authTokens = require('./services/authTokens')
 
 const app = express()
+app.disable('x-powered-by')
 authTokens.assertAuthConfig()
 
 // -- Log 
@@ -62,6 +63,33 @@ app.use('/api/sa', Sentiment_Analysis)
 // 路由邏輯寫在nginx try_files
 app.get('/api/data', (req, res) => {
     res.json({ message: "回傳資料"})
+})
+
+app.use('/api', (req, res) => {
+    return res.status(404).json({
+        success: false,
+        message: 'Not Found',
+    })
+})
+
+app.use((err, req, res, next) => {
+    console.error('Unhandled request error:', err)
+
+    if (res.headersSent) {
+        return next(err)
+    }
+
+    if (err?.type === 'entity.parse.failed') {
+        return res.status(400).json({
+            success: false,
+            message: '請求格式錯誤',
+        })
+    }
+
+    return res.status(500).json({
+        success: false,
+        message: '系統錯誤',
+    })
 })
 
 const PORT = process.env.NODE_PORT || 3000;

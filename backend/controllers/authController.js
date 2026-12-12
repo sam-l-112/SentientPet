@@ -6,6 +6,7 @@ const userModel = require('../models/userModel')
 const loginAttemptLimiter = require('../services/loginAttemptLimiter')
 const authSessionService = require('../services/authSessionService')
 const authTokens = require('../services/authTokens')
+const authPassword = require('../services/authPassword')
 const logFilePath = path.join(__dirname, "../logs/access.log")
 
 // ── Log 寫入函式 ───────────────────────────────
@@ -107,8 +108,8 @@ exports.login = async (req, res) => {
 
     try {
         const user = await userModel.findByUsername(username)
-        const isMatch = user && await bcrypt.compare(password, user.password)
-        if (!isMatch) {
+        const isValid = await authPassword.verifyPassword(password, user)
+        if (!isValid) {
             await loginAttemptLimiter.recordFailure(username, loginAttemptLimiter.getClientIp(req))
             const log = `[AUTH FAILED] 登入失敗: ${username} | IP: ${req.ip} | 時間: ${new Date().toLocaleString()}\n`
             console.warn(log)
