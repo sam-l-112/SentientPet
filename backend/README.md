@@ -192,7 +192,7 @@ CMD ["pm2-runtime", "start", "app.js", "--name", "sentient-pet"]
 
 ## 登入失敗鎖定與驗證
 
-`POST /api/auth/login` 會依帳號和來源 IP 分別計算失敗次數。連續 3 次驗證失敗後，該帳號或 IP 的登入請求會收到 `429`，並以 `Retry-After` 回報剩餘秒數；鎖定 15 秒後可再試。成功登入會清除該帳號的失敗次數。計數存放於 MariaDB，因此 PM2 多個 worker 會共用狀態。
+`POST /api/auth/login` 會依帳號和來源 IP 分別計算失敗次數。連續 3 次驗證失敗後，該帳號或 IP 的登入請求會收到 `429`，並以 `Retry-After` 回報剩餘秒數；鎖定 15 分鐘後可再試。成功登入會清除該帳號的失敗次數。計數存放於 MariaDB，因此 PM2 多個 worker 會共用狀態。
 
 部署前，請先對 `.env` 中 `DB_DATABASE` 指定的資料庫執行一次 migration（將 `ADMIN_USER`、`DB_NAME` 換成實際值）：`mariadb -u ADMIN_USER -p DB_NAME < migrations/001_login_attempts.sql`。應用程式資料庫帳號只需對此資料表有 `SELECT`、`INSERT`、`UPDATE`、`DELETE` 權限，不需要 `CREATE` 權限。
 

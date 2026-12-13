@@ -4,7 +4,7 @@ const pool = require('../config/database')
 async function createSession(sessionId, userId, refreshHash) {
     await pool.query(
         `INSERT INTO auth_sessions (session_id, user_id, refresh_token_hash, expires_at)
-         VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY))`,
+         VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 DAY))`,
         [sessionId, userId, refreshHash]
     )
 }

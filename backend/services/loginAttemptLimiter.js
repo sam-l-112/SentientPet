@@ -2,7 +2,7 @@ const crypto = require('crypto')
 const pool = require('../config/database')
 
 const MAX_FAILURES = 3
-const LOCKOUT_MS = 15 * 1000
+const LOCKOUT_MS = 15 * 60 * 1000
 
 let failuresSinceCleanup = 0
 

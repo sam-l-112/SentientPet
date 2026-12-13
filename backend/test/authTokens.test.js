@@ -61,6 +61,10 @@ test('refresh tokens have a session id and an unguessable secret', () => {
     assert.notEqual(authTokens.hashRefreshSecret(secret), secret)
 })
 
+test('refresh tokens expire after one day', () => {
+    assert.equal(authTokens.REFRESH_TTL_SECONDS, 24 * 60 * 60)
+})
+
 test('cookie reading rejects duplicate auth cookie names', () => {
     const request = { headers: { cookie: '__Host-access=first; __Host-access=second' } }
     assert.equal(authTokens.readCookie(request, '__Host-access'), null)
