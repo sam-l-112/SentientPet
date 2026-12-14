@@ -19,6 +19,13 @@ exports.handleSentimentAnalysis = async (req, res) => {
         if (session.length === 0) {
             return res.status(403).json({ success: false, message: '無權限存取此對話' })
         }
+        const message = await pool.query(
+            'SELECT mes_id FROM messages WHERE mes_id = ? AND cs_id = ?',
+            [mes_id, cs_id]
+        )
+        if (message.length === 0) {
+            return res.status(400).json({ success: false, message: 'mes_id 不屬於此對話' })
+        }
         const saStart = Date.now();
         const response = await saService.analyzeTextFromPython(content, typing, history_last10 || []);
         const saElapsedMs = Date.now() - saStart;

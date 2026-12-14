@@ -4,7 +4,8 @@ const aiController = require("../controllers/aiController")
 const authMiddleware = require('../middleware/authMiddleware')
 
 // ==== AI ====
-router.post('/ask', aiController.askAI)
+// 已停用：沒有登入檢查，前端也沒用到
+// router.post('/ask', aiController.askAI)
 
 // === chat test ===
 // router.post('/chat',            authMiddleware, aiController.chat)

@@ -32,8 +32,7 @@ exports.askAI = async (req, res) => {
         }
         res.status(500).json({
             success: false,
-            message: '寵物去睡午覺了喵～',
-            debug:   error.message
+            message: 'AI 暫時無法回應，請稍後再試'
         })
     }
 }
@@ -185,8 +184,7 @@ exports.chat = async (req, res) => {
         console.error('--- chat 發生錯誤 ---', err.message)
         res.status(500).json({
             success: false,
-            message: '寵物去睡午覺了喵～',
-            debug:   err.message
+            message: 'AI 暫時無法回應，請稍後再試'
         })
     }
 }
