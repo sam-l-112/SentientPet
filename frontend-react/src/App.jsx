@@ -9,10 +9,13 @@
 //   4. dispHue → 背景單色層 + 全 UI 主題色（CSS 變數 --theme-*）。
 
 // 流程：
+//   0. 登入狀態：token 由後端放在 HttpOnly Cookie，前端不儲存任何登入資料；
+//      啟動時呼叫 getMe() 確認是否仍在登入狀態（access 過期時 api.js 會自動 refresh）。
 //   1. 啟動：讀 getSessions() 還原最新 session + 情緒歷史。
 //   2. 使用者送訊息：先存訊息取 user_mes_id → AI 對話與 SA（背景）同時進行；
 //      AI 回覆 → sanitize → 顯示（含回覆時間）。後端無 user-messages API 時退回舊流程。
-//   3. 登出：清 token + user，保留 current_cs_id 讓下次登入延續。
+//   3. 登出：呼叫 logout() 請後端撤銷 session、清除 Cookie，再清掉畫面上的資料。
+//      登入失效（refresh 也失敗）時一樣回到登入頁。
 
 import React from "react";
 import LavaBackground from "./components/LavaBackground.jsx";
@@ -65,11 +68,10 @@ function useHueTween(targetHue) {
   return dispHue;
 }
 
-function readUser() {
-  try {
-    const raw = localStorage.getItem("user");
-    return raw ? JSON.parse(raw) : null;
-  } catch { return null; }
+// 舊版把 token、user 存在 localStorage；改用 Cookie 後清掉殘留的資料
+function clearLegacyAuth() {
+  localStorage.removeItem("token");
+  localStorage.removeItem("user");
 }
 
 function readCsId() {
@@ -101,13 +103,20 @@ export default function App() {
     if (route === "chat") applyTheme(theme); else clearTheme();
   }, [theme, route]);
 
-  // ── 啟動：還原登入狀態 ───────────────────────────────
+  // ── 啟動：向後端確認登入狀態 ─────────────────────────
   React.useEffect(() => {
-    const token = localStorage.getItem("token");
-    const u = readUser();
-    if (!token || !u) { setRoute("auth"); return; }
-    setUser(u);
-    bootChat();
+    clearLegacyAuth();
+    // 使用中登入失效（refresh 也失敗）→ 回到登入頁
+    API.setOnAuthExpired(() => resetToAuth());
+    let cancelled = false;
+    API.getMe()
+      .then((data) => {
+        if (cancelled) return;
+        if (data.success && data.user) { setUser(data.user); bootChat(); }
+        else setRoute("auth");
+      })
+      .catch(() => { if (!cancelled) setRoute("auth"); });
+    return () => { cancelled = true; API.setOnAuthExpired(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -156,9 +165,14 @@ export default function App() {
   function onLoggedIn(u) { setUser(u); bootChat(); }
 
   // ── 登出 ───────────────────────────────────────────
-  function onLogout() {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
+  async function onLogout() {
+    try { await API.logout(); } catch (err) { console.warn("登出請求失敗（仍清除畫面資料）:", err); }
+    resetToAuth();
+  }
+
+  // 清掉畫面上的資料並回到登入頁（登出、登入失效共用）
+  function resetToAuth() {
+    clearLegacyAuth();
     localStorage.removeItem("current_cs_id");
     setUser(null);
     setMessages([]);

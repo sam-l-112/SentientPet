@@ -43,8 +43,7 @@ function LoginForm({ onLoggedIn, onSwitch }) {
     try {
       const data = await API.login({ username: username.trim(), password });
       if (data.success) {
-        localStorage.setItem("token", data.token);
-        localStorage.setItem("user", JSON.stringify(data.user));
+        // 登入 token 由後端放在 HttpOnly Cookie，前端不儲存任何登入資料
         onLoggedIn(data.user);
       } else {
         setError(data.message || "登入失敗");
