@@ -67,6 +67,365 @@ Nginx負責：
 
 ---
 
+## 2.1 後端驗證機制詳解（只談後端）
+
+本節只說明後端如何驗證登入、Cookie、JWT、refresh token 與 database session。
+
+### 2.1.1 兩種憑證的角色
+
+後端不是只使用一種 JWT：
+
+| 憑證 | 內容 | 用途 | 有效期 |
+|---|---|---|---|
+| Access Token | JWT | 驗證一般 protected API | 15 分鐘 |
+| Refresh Token | `sessionId.refreshSecret` | 取得新的 access／refresh Cookie | 1 天 |
+
+Access Token 是 JWT，放在 `__Host-access` Cookie。
+
+Refresh Token 是不透明的隨機字串，格式為：
+
+```text
+<sessionId>.<refreshSecret>
+```
+
+其中：
+
+- `sessionId` 是 UUID v4
+- `refreshSecret` 是 32 bytes random，經 base64url 編碼
+- 後端只保存 refresh secret 的 SHA-256 hash，不保存明文 secret
+
+相關檔案：
+
+- [authTokens.js](../backend/services/authTokens.js)
+- [authController.js](../backend/controllers/authController.js)
+- [authSessionService.js](../backend/services/authSessionService.js)
+
+### 2.1.2 Cookie 如何建立與讀取
+
+後端沒有使用 cookie-parser，而是直接解析原始 `Cookie` header。
+
+`readCookie(req, name)` 會：
+
+1. 讀取 `req.headers.cookie`
+2. 以 `;` 分割
+3. 找出指定 Cookie 名稱
+4. 若同名 Cookie 出現兩次，回傳 `null`
+5. 若只有一個，取出其值
+
+因此重複 Cookie 名稱會被拒絕，避免多個值造成驗證歧義。
+
+Cookie 選項：
+
+```js
+{
+  httpOnly: true,
+  secure: true,
+  sameSite: 'strict',
+  path: '/'
+}
+```
+
+額外用途：
+
+- `HttpOnly`：JavaScript 無法直接讀取 Cookie
+- `Secure`：只應透過 HTTPS 傳送
+- `SameSite=Strict`：限制跨站請求攜帶 Cookie
+- `Path=/`：整個網站都可使用
+- 沒有 `Domain`：符合 `__Host-` Cookie 的要求
+
+Cookie 名稱：
+
+- `__Host-access`
+- `__Host-refresh`
+
+`__Host-` prefix 要求：
+
+- Secure
+- 沒有 Domain
+- Path 為 `/`
+
+實際部署必須使用 HTTPS，否則瀏覽器不會接受或送出 Secure Cookie。
+
+### 2.1.3 Access JWT 的簽發
+
+登入成功後，後端建立一個新 session：
+
+```text
+sessionId = randomUUID()
+refreshSecret = randomBytes(32)
+accessJWT = signAccessToken(user, sessionId)
+refreshToken = sessionId.refreshSecret
+```
+
+Access JWT 的 payload 包含：
+
+- `user_id`
+- `username`
+- `sid`：auth session id
+- `jti`：每次簽發的新 UUID
+- `token_use = "access"`
+- `sub`：字串格式的 user_id
+- `iat`／`exp`：由 jsonwebtoken 自動產生
+
+簽發時使用：
+
+- 演算法：HS256
+- issuer：`sentient-pet-api`
+- audience：`sentient-pet-web`
+- 有效期：15 分鐘
+
+啟動時會檢查：
+
+- `JWT_ACCESS_SECRET` 或舊的 `JWT_SECRET`
+- secret 至少 32 bytes
+
+若設定不符合，後端啟動時會停止。
+
+### 2.1.4 Access JWT 的驗證順序
+
+受保護的 API 會先經過 `authMiddleware`。
+
+驗證順序：
+
+1. 若是 POST／PUT／DELETE 等非安全方法，檢查 Origin 是否符合 `AUTH_ORIGIN`
+2. 從 `__Host-access` Cookie 讀取 token
+3. 若沒有 Cookie，回 401
+4. 使用 `JWT_ACCESS_SECRET` 驗證 signature
+5. 限定演算法只能是 HS256
+6. 驗證 issuer、audience 與 exp
+7. 驗證自訂 claims：
+   - `token_use` 必須是 `access`
+   - `user_id` 必須是正整數
+   - `sid` 必須符合 UUID v4 格式
+   - `jti` 必須是字串
+   - `sub` 必須等於字串格式的 `user_id`
+8. 查詢 `auth_sessions`
+9. 確認 session 未撤銷且未過期
+10. 確認 session 的 user_id 與 JWT 的 user_id 相同
+11. 驗證成功後，把 decoded JWT 放進 `req.user`
+12. 執行下一個 controller
+
+這代表目前的 JWT 不只是 stateless JWT；後端每次還會查 `auth_sessions`。
+
+### 2.1.5 Database session 驗證
+
+`auth_sessions` 的關鍵欄位：
+
+- `session_id`
+- `user_id`
+- `refresh_token_hash`
+- `expires_at`
+- `rotated_at`
+- `revoked_at`
+
+Access middleware 的 session 查詢：
+
+```sql
+SELECT session_id
+FROM auth_sessions
+WHERE session_id = ?
+  AND user_id = ?
+  AND revoked_at IS NULL
+  AND expires_at > UTC_TIMESTAMP()
+LIMIT 1
+```
+
+因此以下情況會讓 access JWT 驗證失敗：
+
+- session 已被 logout 撤銷
+- session 已過期
+- JWT 的 `sid` 與 `user_id` 不一致
+- session 已不存在
+
+`jti` 是每次簽發的識別值，但目前沒有以 jti 為 key 的 blacklist。
+後端的撤銷單位是 `sid`／session，而不是單一 access JWT。
+
+### 2.1.6 `/api/auth/me`
+
+`GET /api/auth/me` 的流程：
+
+```text
+GET /api/auth/me
+  -> authMiddleware
+  -> 驗證 __Host-access JWT
+  -> 驗證 auth_sessions
+  -> authController.me
+  -> 依 req.user.user_id 查 users
+  -> 回傳 user
+```
+
+若 user 已被刪除或不存在，`/me` 回 401。
+
+`/me` 是目前後端判斷登入狀態的入口；它不是單純解碼 JWT，還會確認資料庫 session 與 user 是否仍存在。
+
+### 2.1.7 Refresh Token 驗證與輪替
+
+`POST /api/auth/refresh` 不使用 access JWT，而是使用 refresh Cookie。
+
+驗證流程：
+
+1. 從 `__Host-refresh` Cookie 讀取 refresh token
+2. `parseRefreshToken()` 驗證格式：
+   - 必須是 `sessionId.secret`
+   - sessionId 必須是 UUID v4
+   - secret 必須符合 base64url 長度
+3. 查詢有效 session 與 user
+4. 建立新的 refresh secret
+5. 使用 DB transaction 取得 session row
+6. 使用 `FOR UPDATE` 鎖住該 row
+7. 比對：
+   - DB 保存的 `refresh_token_hash`
+   - 本次 presented refresh secret 的 SHA-256 hash
+8. 使用 `crypto.timingSafeEqual()` 比對 hash
+9. 比對成功：
+   - 更新 DB 的 refresh hash
+   - 記錄 `rotated_at`
+   - 發出新的 access／refresh Cookie
+10. 比對失敗：
+   - 撤銷整個 session
+   - 清除兩個 auth Cookie
+   - 回 401
+
+### 2.1.8 Refresh 重用偵測
+
+Refresh rotation 的核心是：
+
+- 每次 refresh 都產生新的 refresh secret
+- 舊 refresh secret 不再匹配 DB
+- 若舊 secret 再被使用，視為重用
+- 重用時撤銷整個 session
+
+資料庫 transaction 使用 `FOR UPDATE`，避免同一 session 兩個請求同時輪替。
+
+若 refresh token 已被使用或與 DB hash 不一致：
+
+```text
+status = "reused"
+  -> revokeSession(sessionId)
+  -> clearAuthCookies()
+  -> 401
+```
+
+這能偵測 refresh token 重用；若同一 session 同時收到兩次 refresh，第二次可能被判定為重用並撤銷 session。
+
+### 2.1.9 Refresh 有效期與 Cookie TTL
+
+新 session 的 DB 到期日：
+
+```sql
+DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 DAY)
+```
+
+Refresh Cookie 的 Max-Age 也是 1 天。
+
+Refresh rotation 不會延長原 session：
+
+- DB `remaining_seconds` 是原 session 剩餘時間
+- 新 refresh Cookie 的 Max-Age 使用該剩餘秒數
+- 所以 refresh 不會無限延長登入 session
+
+Access Cookie 的 Max-Age 是 15 分鐘，與 JWT exp 一致。
+
+### 2.1.10 登出撤銷
+
+`POST /api/auth/logout` 不依賴 `authMiddleware`，而是直接使用 Cookie 進行撤銷。
+
+流程：
+
+1. 讀取並解析 refresh Cookie
+2. 若格式有效，以 refresh secret hash 嘗試撤銷 session
+3. DB 更新條件包含：
+   - `session_id`
+   - `refresh_token_hash`
+   - `revoked_at IS NULL`
+4. 若 refresh hash 不匹配，改讀 access Cookie
+5. 驗證 access JWT
+6. 從 JWT 的 `sid` 撤銷 session
+7. 清除 access／refresh Cookie
+8. 回傳成功
+
+若 refresh 或 access 已過期：
+
+- logout 仍會清除 Cookie
+- 已過期的 JWT 不會被當成可用憑證
+- 若 session 已存在，refresh hash 若仍匹配，可先撤銷
+
+登出不是只清瀏覽器 Cookie；後端會把 session 的 `revoked_at` 設為目前時間。
+
+### 2.1.11 Same-Origin 與 CORS 驗證
+
+後端同時使用：
+
+- CORS allowlist
+- `credentials: true`
+- `requireSameOrigin`
+
+`requireSameOrigin` 驗證：
+
+```text
+Origin header == AUTH_ORIGIN
+```
+
+若未設定 `AUTH_ORIGIN`，則以目前 request 的 protocol／host 推算。
+
+適用於：
+
+- register
+- login
+- refresh
+- logout
+
+受保護的非 GET API，也由 `authMiddleware` 呼叫同一個 Same-Origin 判斷。
+
+若 Origin 不匹配：
+
+- 回 403
+- 不進入驗證或 controller
+
+這不是 CSRF token；它是基於 Origin header 的來源驗證。
+若呼叫端與後端是不同來源，部署時必須確認 `AUTH_ORIGIN` 與實際呼叫端 Origin 完全一致。
+
+### 2.1.12 後端錯誤判定
+
+| 情況 | 回應 |
+|---|---|
+| 沒有 access Cookie | 401 |
+| JWT signature／algorithm／issuer／audience／exp 無效 | 401 |
+| JWT claims 不符合 | 401 |
+| session 已撤銷或過期 | 401 |
+| user 不存在 | 401 |
+| refresh 格式無效或已過期 | 401 |
+| refresh 重用 | 401 |
+| Origin 不符合 | 403 |
+| DB 或其他內部錯誤 | 500 |
+
+一般 JWT 驗證錯誤與過期都轉成固定的 401 訊息，不回傳內部 stack。
+
+### 2.1.13 後端驗證的安全邊界
+
+目前後端已具備：
+
+- JWT signature／algorithm／issuer／audience／exp 驗證
+- Access claims 驗證
+- `__Host-*` Cookie 與 HttpOnly／Secure／SameSite
+- Refresh secret hash 保存
+- Refresh rotation 與重用偵測
+- DB session revoke
+- protected API 每次查 session active
+- Same-Origin 檢查
+- CORS allowlist
+
+目前仍需確認：
+
+- 正式環境確實使用 HTTPS
+- `AUTH_ORIGIN` 與實際來源一致
+- `TRUST_PROXY_HOPS` 與 proxy 層數一致
+- `JWT_ACCESS_SECRET` 至少 32 bytes
+- `auth_sessions` migration 已套用
+- refresh rotation 是否有完整 DB integration test
+
+---
+
 ## 3. PT-01：HTTPS 與 HSTS
 
 ### 原始問題
