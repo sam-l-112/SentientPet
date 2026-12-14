@@ -12,6 +12,13 @@ exports.handleSentimentAnalysis = async (req, res) => {
     }
 
     try {
+        const session = await pool.query(
+            'SELECT cs_id FROM chat_sessions WHERE cs_id = ? AND user_id = ?',
+            [cs_id, req.user.user_id]
+        )
+        if (session.length === 0) {
+            return res.status(403).json({ success: false, message: '無權限存取此對話' })
+        }
         const saStart = Date.now();
         const response = await saService.analyzeTextFromPython(content, typing, history_last10 || []);
         const saElapsedMs = Date.now() - saStart;
@@ -123,6 +130,13 @@ exports.handleSentimentAnalysis = async (req, res) => {
 exports.getEmotionalTracking = async (req, res) => {
     const { cs_id } = req.params;
     try {
+        const session = await pool.query(
+            'SELECT cs_id FROM chat_sessions WHERE cs_id = ? AND user_id = ?',
+            [cs_id, req.user.user_id]
+        )
+        if (session.length === 0) {
+            return res.status(403).json({ success: false, message: '無權限存取此對話' })
+        }
         // const [rows] = await pool.execute()
         //        []              axios.query
         // const [rows] = await pool.execute(
